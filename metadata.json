@@ -1,0 +1,6 @@
+{
+  "name": "Растворимость — генератор таблицы",
+  "description": "Интерактивный конструктор таблицы растворимости кислот, солей и оснований с автоматической генерацией химических формул и справочником ФИПИ.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

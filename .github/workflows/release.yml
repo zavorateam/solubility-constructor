@@ -1,0 +1,90 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Тег версии для релиза, например v1.0.0'
+        required: true
+        type: string
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  build-release:
+    name: Build all five Electron targets & publish
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+                      /opt/hostedtoolcache/CodeQL /usr/local/share/boost || true
+          sudo apt-get clean
+
+      - name: Install Wine (needed to build Windows targets on Linux)
+        run: |
+          sudo dpkg --add-architecture i386
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends wine64 wine32 || \
+            sudo apt-get install -y --no-install-recommends wine
+          wine --version || true
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build Angular app + standalone HTML
+        run: npm run build
+
+      - name: Test build scripts
+        run: node --test scripts/build-scripts.test.mjs
+
+      - name: Unit tests
+        run: npm run test -- --watch=false
+
+      - name: Build all five Electron targets
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: npm run compile -- all
+
+      - name: Collect release assets
+        run: |
+          mkdir -p release-assets
+          find dist/desktop -maxdepth 2 -type f \
+            \( -name '*.exe' -o -name '*.AppImage' -o -name '*.tar.gz' \) \
+            -exec cp {} release-assets/ \;
+          cp dist/standalone/solubility-table.html release-assets/ || true
+          ls -lh release-assets
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: electron-all-targets
+          path: release-assets/*
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.version || github.ref_name }}
+          name: ${{ inputs.version || github.ref_name }}
+          generate_release_notes: true
+          files: release-assets/*
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
