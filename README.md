@@ -68,6 +68,15 @@ npm run compile -- linux_64   # отдельная цель
 
 Артефакты складываются в `dist/desktop/<target>/`.
 
+> **Linux / AppImage и FUSE.** Для запуска AppImage нужен FUSE 2 (`libfuse.so.2`). Если его нет:
+> - **без установки пакетов** — запуск с авто-распаковкой:
+>   `APPIMAGE_EXTRACT_AND_RUN=1 ./dist/desktop/linux_64/SolubilityConstructor-linux-x86_64.AppImage`
+> - **или** поставьте `libfuse2` (Debian/Ubuntu: `sudo apt install libfuse2`; Arch/CachyOS: `sudo pacman -S fuse2`),
+>   затем: `./dist/desktop/linux_64/SolubilityConstructor-linux-x86_64.AppImage`
+> - **или** используйте архив без FUSE:
+>   `tar xzf dist/desktop/linux_64/SolubilityConstructor-linux-x64.tar.gz && ./SolubilityConstructor-linux-x64/ai-studio-angular-app`
+
+
 ## Скрипт деплоя
 
 ```bash
