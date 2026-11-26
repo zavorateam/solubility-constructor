@@ -1,6 +1,6 @@
 {
   "name": "ai-studio-angular-app",
-  "version": "0.0.0",
+  "version": "0.9.1",
   "main": "electron/main.cjs",
   "description": "Интерактивный конструктор таблицы растворимости кислот, солей и оснований",
   "author": "SolubilityConstructor",

@@ -68,25 +68,31 @@ npm run compile -- linux_64   # отдельная цель
 
 Артефакты складываются в `dist/desktop/<target>/`.
 
-> **Linux / AppImage и FUSE.** Для запуска AppImage нужен FUSE 2 (`libfuse.so.2`). Если его нет:
-> - **без установки пакетов** — запуск с авто-распаковкой:
+> **Linux / AppImage и FUSE.** Для запуска AppImage нужен FUSE 2 (`libfuse.so.2` + `fusermount`):
+> - **Gentoo / vltkOS:** `sudo emerge --oneshot --ask=n sys-fs/fuse:0`
+> - Debian/Ubuntu: `sudo apt install libfuse2`; Arch/CachyOS: `sudo pacman -S fuse2`
+> - **без установки** — авто-распаковка:
 >   `APPIMAGE_EXTRACT_AND_RUN=1 ./dist/desktop/linux_64/SolubilityConstructor-linux-x86_64.AppImage`
-> - **или** поставьте `libfuse2` (Debian/Ubuntu: `sudo apt install libfuse2`; Arch/CachyOS: `sudo pacman -S fuse2`),
->   затем: `./dist/desktop/linux_64/SolubilityConstructor-linux-x86_64.AppImage`
-> - **или** используйте архив без FUSE:
+> - **или** архив без FUSE:
 >   `tar xzf dist/desktop/linux_64/SolubilityConstructor-linux-x64.tar.gz && ./SolubilityConstructor-linux-x64/ai-studio-angular-app`
 
 
-## Скрипт деплоя
+## Скрипты деплоя
+
+`deploy.sh` — Linux/macOS, `deploy.ps1` — Windows.
 
 ```bash
-./deploy.zsh --dev            # сборка + тесты + все 5 Electron + запуск dev-сервера
-./deploy.zsh                  # без dev-сервера
-./deploy.zsh --no-compile     # без Electron-сборок
+./deploy.sh                  # app + standalone HTML, тесты, все 5 Electron-целей
+./deploy.sh --install        # собрать ТОЛЬКО текущую систему, проверить зависимости и установить
+./deploy.sh --dev            # дополнительно поднять dev-сервер (http://127.0.0.1:3000)
+./deploy.sh --no-compile     # без Electron-сборок
+./deploy.sh --no-tests       # без тестов
 ```
 
-Скрипт проверяет самодостаточность standalone HTML, прогоняет тесты, собирает и верифицирует
-все пять Electron-целей и при флаге `--dev` поднимает dev-сервер на `http://127.0.0.1:3000`.
+Флаг `--install` определяет ОС/архитектуру и дистрибутив, собирает **только нужную цель**
+(например, `linux_64`), проверяет `libfuse.so.2`, `/dev/fuse` и `ldd` бинарника Electron, после
+чего устанавливает приложение в `~/.local` (бинарник, иконка и `.desktop` — появляется в меню).
+Windows: `.\deploy.ps1 -Install` (копия в `%LOCALAPPDATA%\Programs` + ярлык в «Пуск»).
 
 ## Тесты
 
@@ -105,13 +111,25 @@ node --test scripts/build-scripts.test.mjs    # тесты скриптов сб
   локальном `.env.local` (он игнорируется git) или в секретах CI.
 - Данные пользователя (настройки таблиц) сохраняются только в `localStorage` браузера.
 
+### Результаты аудита
+
+- `npm audit --omit=dev` — **0 уязвимостей** в production-зависимостях.
+- `npm audit` (с dev) — 0 critical/high, 30 moderate: только build/lint-тулинг
+  (`angular-eslint`, `electron-builder`, npm pack-утилиты), в поставку не входит.
+- `ldd` бинарников Electron — все разделяемые библиотеки найдены.
+- В `src/` отсутствуют `innerHTML`/`eval`/`new Function`/`bypassSecurityTrust*`.
+- Electron: `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`, внешние окна запрещены.
+- Рекомендация: для публичного хостинга добавить строгий `Content-Security-Policy`.
+
 ## Структура проекта
 
 ```
 src/app/            Angular-приложение, логика химии, экспорт, share-коды
 electron/           main.cjs / preload.cjs для Electron
 scripts/            build-single-html.mjs, electron-cli.mjs, build-local.mjs, тесты
-deploy.zsh          автоматизация деплоя
+packaging/          шаблон .desktop и иконка для установки
+deploy.sh           автоматизация деплоя (Linux/macOS)
+deploy.ps1          автоматизация деплоя (Windows)
 public/assets/      исходные материалы AI Studio
 dist/               результат сборки (не коммитится)
 ```

@@ -1860,7 +1860,7 @@ function applyThresholdToStatus(
   };
 }
 
-export function buildSystematicName(cation: Cation, anion: Anion, formula?: CompoundFormulaResult): string {
+export function buildSystematicName(cation: Cation, anion: Anion): string {
   if (cation.id === 'H1') {
     const acidNames: Record<string, string> = {
       'OH1': 'вода',
@@ -2106,9 +2106,6 @@ export const COMPOUND_REFERENCES: Readonly<Record<string, CompoundReference>> = 
 export function resolveCompoundReference(
   key: string,
   baseSource: string,
-  cation: Cation,
-  anion: Anion,
-  status: SolubilityStatus,
 ): CompoundReference {
   const specific = COMPOUND_REFERENCES[key];
   if (specific) {
@@ -2202,9 +2199,8 @@ export function resolveSolubility(
           quant.normalizedSolubility,
         );
     const meta = STATUS_META[resolved.status];
-    const formula = buildCompoundFormula(cation, anion);
-    const systematicName = buildSystematicName(cation, anion, formula);
-    const ref = resolveCompoundReference(key, resolved.source, cation, anion, resolved.status);
+    const systematicName = buildSystematicName(cation, anion);
+    const ref = resolveCompoundReference(key, resolved.source);
 
     return {
       status: resolved.status,

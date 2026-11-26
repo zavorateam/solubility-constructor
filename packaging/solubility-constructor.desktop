@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Solubility Constructor
+Name[ru]=Растворимость — конструктор
+GenericName=Solubility Table Constructor
+Comment=Интерактивный конструктор таблицы растворимости кислот, солей и оснований
+Comment[en]=Interactive solubility table constructor
+Exec=@EXEC@ %U
+Icon=solubility-constructor
+Terminal=false
+Categories=Education;Chemistry;
+Keywords=chemistry;solubility;таблица;растворимость;химия;
+StartupWMClass=SolubilityConstructor
