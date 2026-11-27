@@ -306,6 +306,9 @@ export const DEFAULT_ACTIVITY_LABEL_FONT_SIZE = 9.5;
 export const ACTIVITY_LABEL_FONT_SIZE_MIN = 6;
 export const ACTIVITY_LABEL_FONT_SIZE_MAX = 18;
 export const ACTIVITY_LABEL_FONT_SIZES: readonly number[] = [7, 8, 9, 9.5, 10, 11, 12, 14, 16];
+export const DEFAULT_INTERFACE_RADIUS = 8;
+export const INTERFACE_RADIUS_MIN = 0;
+export const INTERFACE_RADIUS_MAX = 20;
 
 export function isEditableStatus(value: unknown): value is EditableStatus {
   return value === 'P' || value === 'M' || value === 'N' || value === 'R' || value === 'U';
@@ -317,6 +320,13 @@ export function normalizeTableFontSize(value: unknown): number {
   }
   const clamped = Math.max(TABLE_FONT_SIZE_MIN, Math.min(TABLE_FONT_SIZE_MAX, Math.round(value * 2) / 2));
   return clamped;
+}
+
+export function normalizeInterfaceRadius(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    return DEFAULT_INTERFACE_RADIUS;
+  }
+  return Math.max(INTERFACE_RADIUS_MIN, Math.min(INTERFACE_RADIUS_MAX, Math.round(value)));
 }
 
 export function normalizeActivityLabelFontSize(value: unknown): number | undefined {
@@ -436,6 +446,7 @@ export interface PersistedConfig {
   readonly theme: ThemeId;
   readonly font: string;
   readonly tableFontSize: number;
+  readonly interfaceRadius: number;
   readonly paperSize: PaperSize;
   readonly orientation: PaperOrientation;
   readonly densityMode: DensityMode;
@@ -3206,6 +3217,7 @@ export function createDefaultConfig(): PersistedConfig {
     theme: 'ege',
     font: DEFAULT_FONT_ID,
     tableFontSize: DEFAULT_TABLE_FONT_SIZE,
+    interfaceRadius: DEFAULT_INTERFACE_RADIUS,
     paperSize: 'A4',
     orientation: 'landscape',
     densityMode: 'standard',
@@ -3478,6 +3490,7 @@ export function sanitizePersistedConfig(raw: unknown): PersistedConfig {
     theme: validTheme,
     font: validFont,
     tableFontSize: normalizeTableFontSize(record['tableFontSize']),
+    interfaceRadius: normalizeInterfaceRadius(record['interfaceRadius']),
     paperSize: validPaper,
     orientation: validOrientation,
     densityMode: validDensity,

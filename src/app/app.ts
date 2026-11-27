@@ -11,8 +11,7 @@ import {
 import { FormControl, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
 import { MatIconModule } from '@angular/material/icon';
 import {
-  ACTIVITY_LABEL_FONT_SIZE_MAX,
-  ACTIVITY_LABEL_FONT_SIZE_MIN,
+  ACTIVITY_LABEL_FONT_SIZES,
   ACTIVITY_RULES,
   ACTIVITY_SERIES,
   ANIONS,
@@ -24,6 +23,7 @@ import {
   DEFAULT_ACTIVITY_LABEL_FONT_SIZE,
   DEFAULT_ACTIVITY_SERIES_IDS,
   DEFAULT_FONT_ID,
+  DEFAULT_INTERFACE_RADIUS,
   DEFAULT_STATUS_BACKGROUNDS,
   DEFAULT_TABLE_FONT_SIZE,
   DEFAULT_THRESHOLDS,
@@ -38,8 +38,11 @@ import {
   getFontOption,
   getMaxRuleLevel,
   getThemeDefinition,
+  INTERFACE_RADIUS_MAX,
+  INTERFACE_RADIUS_MIN,
   isEditableStatus,
   normalizeActivityLabelFontSize,
+  normalizeInterfaceRadius,
   normalizeTableFontSize,
   normalizeThresholds,
   OXIDATION_PRESET_ANION_IDS,
@@ -383,7 +386,7 @@ const CELL_STATUS_CHOICES: readonly {
     '(window:hashchange)': 'onHashChange()',
   },
   template: `
-    <div class="app-shell" [attr.data-theme]="theme()">
+    <div class="app-shell" [attr.data-theme]="theme()" [style.--ui-radius-num]="interfaceRadius()">
       <header class="topbar print-hide" [class.is-mobile-collapsed]="headerCollapsed()">
         <div class="topbar-head">
           <div class="brand">
@@ -1039,6 +1042,37 @@ const CELL_STATUS_CHOICES: readonly {
               />
             </div>
 
+            <div class="control-row font-size-control">
+              <div class="font-size-head">
+                <label for="ui-radius-input" class="control-label">Скругление интерфейса</label>
+                <div class="font-size-meta">
+                  <span class="font-size-value tabular-nums">{{ interfaceRadius() }}</span>
+                  @if (interfaceRadius() !== defaultInterfaceRadius) {
+                    <button
+                      type="button"
+                      class="text-link-btn neutral"
+                      (click)="resetInterfaceRadius()"
+                      title="Сбросить скругление интерфейса (8 px)"
+                    >
+                      Сброс
+                    </button>
+                  }
+                </div>
+              </div>
+              <input
+                id="ui-radius-input"
+                type="range"
+                class="range-input"
+                [min]="interfaceRadiusMin"
+                [max]="interfaceRadiusMax"
+                step="1"
+                [value]="interfaceRadius()"
+                (input)="onInterfaceRadiusInput($event)"
+                aria-label="Скругление элементов интерфейса в пикселях (таблица не затрагивается)"
+              />
+              <span class="font-size-hint">Не влияет на таблицу — только на элементы управления.</span>
+            </div>
+
             <div class="control-row">
               <label for="paper-size-select" class="control-label">Формат листа</label>
               <select
@@ -1466,35 +1500,25 @@ const CELL_STATUS_CHOICES: readonly {
                   </div>
                 </div>
 
-                <div class="control-row font-size-control">
-                  <div class="font-size-head">
-                    <label class="control-label" for="rule-font-size-input">Размер шрифта подписи</label>
-                    <div class="font-size-meta">
-                      <span class="font-size-value tabular-nums">{{ ruleFontSizeDraft() }} px</span>
-                      @if (ruleFontSizeDraft() !== defaultActivityLabelFontSize) {
-                        <button
-                          type="button"
-                          id="rule-font-size-reset-btn"
-                          class="text-link-btn neutral"
-                          (click)="resetRuleFontSize()"
-                          title="Сбросить размер подписи (9.5 px)"
-                        >
-                          Сброс
-                        </button>
-                      }
-                    </div>
-                  </div>
-                  <input
-                    id="rule-font-size-input"
-                    type="range"
-                    class="range-input"
-                    [min]="activityLabelFontSizeMin"
-                    [max]="activityLabelFontSizeMax"
-                    step="0.5"
+                <div class="control-row">
+                  <label class="control-label" for="rule-font-size-select">Размер шрифта подписи</label>
+                  <select
+                    id="rule-font-size-select"
+                    class="select-field"
                     formControlName="fontSize"
-                    (input)="onRuleFontSizeInput($event)"
-                    aria-label="Размер шрифта подписи интервала в пикселях"
-                  />
+                    (change)="onRuleFontSizeSelect()"
+                  >
+                    @if (isCustomRuleFontSize()) {
+                      <option [ngValue]="ruleFontSizeDraft()">
+                        {{ ruleFontSizeDraft() }} px (текущее)
+                      </option>
+                    }
+                    @for (sz of activityLabelFontSizes; track sz) {
+                      <option [ngValue]="sz">
+                        {{ sz }} px@if (sz === 9.5) { (по умолчанию)}
+                      </option>
+                    }
+                  </select>
                 </div>
 
                 <div class="control-row">
@@ -1877,11 +1901,26 @@ const CELL_STATUS_CHOICES: readonly {
             >
               @if (theme() === 'contrast') {
                 <div class="legend-contrast-grid">
-                  <span>«Р» – растворяется (&gt; 1 г на 100 г H₂O);</span>
-                  <span>«М» – мало растворяется (от 0,1 г до 1 г на 100 г H₂O)</span>
-                  <span>«Н» – не растворяется (меньше 0,01 г на 1000 г воды);</span>
-                  <span>«–» – в водной среде разлагается</span>
-                  <span class="legend-contrast-wide">«?» – нет достоверных сведений о существовании соединений</span>
+                  <span class="legend-contrast-item">
+                    <span class="legend-box status-p" [style.background-color]="legendBg('P')" [style.color]="legendInk('P')">Р</span>
+                    <span>растворяется (&gt; 1 г на 100 г H₂O);</span>
+                  </span>
+                  <span class="legend-contrast-item">
+                    <span class="legend-box status-m" [style.background-color]="legendBg('M')" [style.color]="legendInk('M')">М</span>
+                    <span>мало растворяется (от 0,1 г до 1 г на 100 г H₂O)</span>
+                  </span>
+                  <span class="legend-contrast-item">
+                    <span class="legend-box status-n" [style.background-color]="legendBg('N')" [style.color]="legendInk('N')">Н</span>
+                    <span>не растворяется (меньше 0,01 г на 1000 г воды);</span>
+                  </span>
+                  <span class="legend-contrast-item">
+                    <span class="legend-box status-r" [style.background-color]="legendBg('R')" [style.color]="legendInk('R')">—</span>
+                    <span>в водной среде разлагается</span>
+                  </span>
+                  <span class="legend-contrast-item legend-contrast-wide">
+                    <span class="legend-box status-u" [style.background-color]="legendBg('U')" [style.color]="legendInk('U')">?</span>
+                    <span>нет достоверных сведений о существовании соединений</span>
+                  </span>
                 </div>
               } @else {
                 <div class="legend-item">
@@ -2143,10 +2182,10 @@ const CELL_STATUS_CHOICES: readonly {
               </button>
             </div>
             <p class="empty-text">
-              Числовой код содержит выбранные ионы, пользовательские ионы, пороги, цвета, тему, шрифт, параметры листа и ряд активности.
+              Буквенно-цифровой код содержит выбранные ионы, пользовательские ионы, пороги, цвета, тему, шрифт, скругление интерфейса, параметры листа, ряд активности и правки ячеек.
             </p>
             <label class="rule-field-label" for="shareCodeOutput">
-              <span>Код конфигурации</span>
+              <span>Код конфигурации (короче и с буквами)</span>
               <textarea
                 id="shareCodeOutput"
                 class="textarea-field"
@@ -2222,12 +2261,12 @@ const CELL_STATUS_CHOICES: readonly {
             } @else {
               <form class="modal-form" [formGroup]="restoreCodeForm" (ngSubmit)="submitRestoreCode()">
                 <label class="rule-field-label" for="restoreCodeInput">
-                  <span>Ключ из имени файла (38 или 29 символов), числовой код или ссылка #s=…</span>
+                  <span>Ключ из имени файла (38 или 29 символов), буквенно-цифровой код или ссылка #s=…</span>
                   <textarea
                     id="restoreCodeInput"
                     class="textarea-field"
                     rows="4"
-                    placeholder="Вставьте 38- или 29-символьный ключ из экспорта, числовой код или ссылку..."
+                    placeholder="Вставьте 38- или 29-символьный ключ из экспорта, буквенно-цифровой код или ссылку..."
                     formControlName="codeText"
                   ></textarea>
                 </label>
@@ -2495,12 +2534,12 @@ const CELL_STATUS_CHOICES: readonly {
                 />
               </label>
               <label class="rule-field-label" for="import-table-text">
-                <span>Или вставьте JSON, числовой код или ссылку #s=…</span>
+                <span>Или вставьте JSON, буквенно-цифровой код или ссылку #s=…</span>
                 <textarea
                   id="import-table-text"
                   class="textarea-field"
                   rows="4"
-                  placeholder="JSON-конфигурация, числовой код или #s=..."
+                  placeholder="JSON-конфигурация, буквенно-цифровой код или #s=..."
                   formControlName="payload"
                 ></textarea>
               </label>
@@ -2646,8 +2685,10 @@ export class App {
   readonly tableFontSizeMin = TABLE_FONT_SIZE_MIN;
   readonly tableFontSizeMax = TABLE_FONT_SIZE_MAX;
   readonly defaultActivityLabelFontSize = DEFAULT_ACTIVITY_LABEL_FONT_SIZE;
-  readonly activityLabelFontSizeMin = ACTIVITY_LABEL_FONT_SIZE_MIN;
-  readonly activityLabelFontSizeMax = ACTIVITY_LABEL_FONT_SIZE_MAX;
+  readonly activityLabelFontSizes = ACTIVITY_LABEL_FONT_SIZES;
+  readonly defaultInterfaceRadius = DEFAULT_INTERFACE_RADIUS;
+  readonly interfaceRadiusMin = INTERFACE_RADIUS_MIN;
+  readonly interfaceRadiusMax = INTERFACE_RADIUS_MAX;
 
   readonly customCations = signal<readonly Cation[]>([]);
   readonly customAnions = signal<readonly Anion[]>([]);
@@ -2658,6 +2699,7 @@ export class App {
   readonly theme = signal<ThemeId>('ege');
   readonly fontId = signal<string>(DEFAULT_FONT_ID);
   readonly tableFontSize = signal<number>(DEFAULT_TABLE_FONT_SIZE);
+  readonly interfaceRadius = signal<number>(DEFAULT_INTERFACE_RADIUS);
   readonly paperSize = signal<PaperSize>('A4');
   readonly orientation = signal<PaperOrientation>('landscape');
   readonly densityMode = signal<DensityMode>('standard');
@@ -2766,6 +2808,7 @@ export class App {
   private readonly customAnionChargeValue = signal(1);
   readonly ruleLevelDraft = signal<number>(ACTIVITY_RULES[0].level);
   readonly ruleFontSizeDraft = signal<number>(DEFAULT_ACTIVITY_LABEL_FONT_SIZE);
+  readonly isCustomRuleFontSize = computed(() => !this.activityLabelFontSizes.includes(this.ruleFontSizeDraft()));
   private toastTimerId: number | null = null;
   private initialized = false;
 
@@ -2996,21 +3039,17 @@ export class App {
         const formula = buildCompoundFormula(cation, anion);
         const solubility = resolveSolubility(cation, anion, thresholdBounds, override);
 
-        const isContrast = themeObj.id === 'contrast';
-        const hasCustomColor = !isContrast && Boolean(override?.color);
+        const hasCustomColor = (useSolubilityColors || usePrecipColors) && Boolean(override?.color);
         const isPrecipColored =
-          !isContrast &&
           !hasCustomColor &&
           usePrecipColors &&
           solubility.precipitateColor !== null &&
           (solubility.status === 'M' || solubility.status === 'N' || solubility.status === 'R');
 
         const statusColor =
-          solubility.status === 'W' || isContrast
-            ? themeObj.paper
-            : statusMap[solubility.status];
+          solubility.status === 'W' ? themeObj.paper : statusMap[solubility.status];
 
-        const statusBg = useSolubilityColors && !isContrast ? statusColor : themeObj.paper;
+        const statusBg = useSolubilityColors ? statusColor : themeObj.paper;
         const bgColor =
           hasCustomColor && override?.color
             ? override.color
@@ -3019,7 +3058,7 @@ export class App {
               : statusBg;
 
         const textColor =
-          hasCustomColor || isPrecipColored || (!isContrast && useSolubilityColors && solubility.status !== 'W')
+          hasCustomColor || isPrecipColored || (useSolubilityColors && solubility.status !== 'W')
             ? contrastInkForHex(bgColor)
             : themeObj.ink;
 
@@ -3205,6 +3244,7 @@ export class App {
       theme: this.theme(),
       font: this.fontId(),
       tableFontSize: this.tableFontSize(),
+      interfaceRadius: this.interfaceRadius(),
       paperSize: this.paperSize(),
       orientation: this.orientation(),
       densityMode: this.densityMode(),
@@ -3229,6 +3269,7 @@ export class App {
     this.theme.set(safe.theme);
     this.fontId.set(safe.font);
     this.tableFontSize.set(safe.tableFontSize);
+    this.interfaceRadius.set(safe.interfaceRadius);
     this.paperSize.set(safe.paperSize);
     this.orientation.set(safe.orientation);
     this.densityMode.set(safe.densityMode);
@@ -3562,7 +3603,7 @@ export class App {
     const raw = this.importTableForm.getRawValue();
     const payload = raw.payload.trim();
     if (!payload) {
-      this.modalError.set('Вставьте JSON, числовой код или выберите файл.');
+      this.modalError.set('Вставьте JSON, буквенно-цифровой код или выберите файл.');
       return;
     }
 
@@ -3680,6 +3721,15 @@ export class App {
 
   resetTableFontSize(): void {
     this.tableFontSize.set(DEFAULT_TABLE_FONT_SIZE);
+  }
+
+  onInterfaceRadiusInput(event: Event): void {
+    const raw = Number((event.target as HTMLInputElement).value);
+    this.interfaceRadius.set(normalizeInterfaceRadius(raw));
+  }
+
+  resetInterfaceRadius(): void {
+    this.interfaceRadius.set(DEFAULT_INTERFACE_RADIUS);
   }
 
   onPaperSizeChange(event: Event): void {
@@ -3881,18 +3931,11 @@ export class App {
     this.ruleLevelDraft.set(next);
   }
 
-  onRuleFontSizeInput(event: Event): void {
-    const raw = Number((event.target as HTMLInputElement).value);
-    const normalized = normalizeActivityLabelFontSize(raw);
-    if (normalized !== undefined) {
-      this.ruleEditorForm.controls.fontSize.setValue(normalized, { emitEvent: false });
-      this.ruleFontSizeDraft.set(normalized);
-    }
-  }
-
-  resetRuleFontSize(): void {
-    this.ruleEditorForm.controls.fontSize.setValue(DEFAULT_ACTIVITY_LABEL_FONT_SIZE, { emitEvent: false });
-    this.ruleFontSizeDraft.set(DEFAULT_ACTIVITY_LABEL_FONT_SIZE);
+  onRuleFontSizeSelect(): void {
+    const value = this.ruleEditorForm.controls.fontSize.value;
+    const normalized =
+      typeof value === 'number' ? normalizeActivityLabelFontSize(value) : undefined;
+    this.ruleFontSizeDraft.set(normalized ?? DEFAULT_ACTIVITY_LABEL_FONT_SIZE);
   }
 
   saveRuleEdits(): void {
@@ -4094,7 +4137,7 @@ export class App {
 
   async submitRestoreCode(): Promise<void> {
     const raw = this.restoreCodeForm.getRawValue().codeText;
-    const hasShareParam = /(?:^|[#?&])s=\d{10,}/i.test(raw);
+    const hasShareParam = /(?:^|[#?&])s=[0-9A-Za-z]{10,}/i.test(raw);
     const vitalKey = !hasShareParam ? extractVitalDataKey(raw) : '';
     const extracted = extractShareCode(raw);
 
@@ -4129,7 +4172,7 @@ export class App {
       return;
     }
 
-    this.modalError.set('Не найден корректный ключ данных (38 или 29 символов), числовой код или параметр #s=…');
+    this.modalError.set('Не найден корректный ключ данных (38 или 29 символов), буквенно-цифровой код или параметр #s=…');
   }
 
   cancelRestoreConfirm(): void {
@@ -4337,14 +4380,14 @@ export class App {
   }
 
   legendBg(status: SolubilityStatus): string {
-    if (this.theme() === 'contrast' || !this.showSolubilityColors() || status === 'W') {
+    if (!this.showSolubilityColors() || status === 'W') {
       return this.currentTheme().paper;
     }
     return this.statusBackgrounds()[status];
   }
 
   legendInk(status: SolubilityStatus): string {
-    if (this.theme() === 'contrast' || !this.showSolubilityColors() || status === 'W') {
+    if (!this.showSolubilityColors() || status === 'W') {
       return this.currentTheme().ink;
     }
     return contrastInkForHex(this.statusBackgrounds()[status]);

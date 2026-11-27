@@ -47,6 +47,7 @@ body {
   --accent-ink: #ffffff;
   --crosshair-tint: rgba(24, 24, 27, 0.045);
   --stripe-tint: rgba(24, 24, 27, 0.035);
+  --ui-radius-num: 8;
   --sheet-font: 'Times New Roman', 'Liberation Serif', serif;
   --sheet-font-pt: 13;
   --sheet-font-scale: 1;
@@ -1690,7 +1691,7 @@ mat-icon.empty-icon {
 }
 
 .sheet-card.is-contrast-sheet .sheet-header,
-.sheet-card.is-contrast-sheet .sheet-header > div {
+.sheet-card.is-contrast-sheet .sheet-header > div:first-child {
   display: contents;
 }
 
@@ -1752,10 +1753,6 @@ mat-icon.empty-icon {
   background: #f3f3f3;
 }
 
-.app-shell[data-theme='contrast'] .matrix-cell {
-  background: #ffffff !important;
-  color: #000000 !important;
-}
 
 .app-shell[data-theme='contrast'] .matrix-cell.status-u {
   background-image: none;
@@ -1785,6 +1782,12 @@ mat-icon.empty-icon {
   display: grid;
   grid-template-columns: minmax(0, 0.92fr) minmax(0, 1.08fr);
   gap: 3px 20px;
+}
+
+.legend-contrast-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }
 
 .legend-contrast-wide {
@@ -2443,4 +2446,69 @@ mat-icon.empty-icon {
     font-family: var(--sheet-font);
     font-size: calc(var(--interval-font-px, 9.5) * 0.68pt) !important;
   }
+}
+
+
+/* ---- Interface corner rounding (--ui-radius-num) ----
+   The default value 8 reproduces each element's built-in radius, so the appearance
+   only changes when the user moves the slider. The table itself is intentionally excluded;
+   the inline cell-info card keeps its borderless look as well. */
+.header-tables-block,
+.action-btn,
+.text-field,
+.select-field,
+.textarea-field,
+.icon-text-btn,
+.empty-list-box,
+.font-size-control,
+.theme-chip,
+.threshold-card,
+.status-color-item,
+.activity-rule-box,
+.cell-status-btn,
+.cell-color-editor-row,
+.level-number-input,
+.restore-mode-badge,
+.modal-preview,
+.modal-error,
+.header-customize-list,
+.print-preview-pages {
+  border-radius: calc(6px * var(--ui-radius-num, 8) / 8);
+}
+
+.inline-add-btn,
+.selected-item,
+.activity-metal-row {
+  border-radius: calc(5px * var(--ui-radius-num, 8) / 8);
+}
+
+.saved-table-chip,
+.header-table-action-btn,
+.ion-catalog-btn,
+.mini-icon-btn,
+.threshold-track,
+.threshold-value-btn,
+.threshold-manual-input,
+.paper-badge {
+  border-radius: calc(4px * var(--ui-radius-num, 8) / 8);
+}
+
+.custom-tag,
+.status-color-input,
+.theme-dot {
+  border-radius: calc(3px * var(--ui-radius-num, 8) / 8);
+}
+
+.toast-banner {
+  border-radius: calc(8px * var(--ui-radius-num, 8) / 8);
+}
+
+.modal-card {
+  border-radius: calc(10px * var(--ui-radius-num, 8) / 8);
+}
+
+.font-size-hint {
+  font-size: 11.5px;
+  line-height: 1.35;
+  color: var(--muted);
 }

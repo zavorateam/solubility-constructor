@@ -283,7 +283,7 @@ describe('App Component — Interactive Solubility Constructor', () => {
     app.paperSize.set('B4');
     await app.openShareModal();
     const generated = app.shareCodeText();
-    expect(/^\d{10,}$/.test(generated)).toBe(true);
+    expect(/^S2[0-9A-Z]+$/.test(generated)).toBe(true);
 
     app.confirmResetAll();
     expect(app.theme()).toBe('ege');
@@ -528,21 +528,20 @@ describe('App Component — Interactive Solubility Constructor', () => {
     expect(toggleBtn.textContent).toContain('Свернуть');
   });
 
-  it('edits interval label font size via unified slider, applies it to interval bars, and persists across reload and share codes', async () => {
+  it('edits interval label font size via dropdown, applies it to interval bars, and persists across reload and share codes', async () => {
     const fixture = TestBed.createComponent(App);
     const app = fixture.componentInstance;
     fixture.detectChanges();
     const compiled = fixture.nativeElement as HTMLElement;
 
-    const fontSlider = compiled.querySelector('#rule-font-size-input') as HTMLInputElement;
-    expect(fontSlider).not.toBeNull();
-    expect(fontSlider.type).toBe('range');
+    const fontSelect = compiled.querySelector('#rule-font-size-select') as HTMLSelectElement;
+    expect(fontSelect).not.toBeNull();
+    expect(fontSelect.tagName).toBe('SELECT');
+    expect(fontSelect.querySelectorAll('option').length).toBe(app.activityLabelFontSizes.length);
 
-    fontSlider.value = '14';
-    fontSlider.dispatchEvent(new Event('input'));
+    app.ruleEditorForm.controls.fontSize.setValue(14);
     fixture.detectChanges();
-    expect(app.ruleFontSizeDraft()).toBe(14);
-    expect(compiled.querySelector('#rule-font-size-reset-btn')).not.toBeNull();
+    expect(app.ruleEditorForm.controls.fontSize.value).toBe(14);
 
     app.saveRuleEdits();
     fixture.detectChanges();
@@ -554,6 +553,7 @@ describe('App Component — Interactive Solubility Constructor', () => {
 
     await app.openShareModal();
     const code = app.shareCodeText();
+    expect(/^S2[0-9A-Z]+$/.test(code)).toBe(true);
     app.confirmResetAll();
     expect(app.activityLanes()[0]?.spans[0]?.fontSize).toBe(9.5);
 
@@ -769,7 +769,7 @@ describe('App Component — Interactive Solubility Constructor', () => {
     expect(fe6Ids).toContain('Fe6');
   });
 
-  it('adjusts table font size via #table-font-size-input and enforces zero-fill monochrome contrast mode', () => {
+  it('adjusts table font size via #table-font-size-input and keeps status colors in contrast mode when color flags are on', () => {
     const fixture = TestBed.createComponent(App);
     const app = fixture.componentInstance;
     app.clearAll();
@@ -793,12 +793,24 @@ describe('App Component — Interactive Solubility Constructor', () => {
 
     expect(sheetCard.classList.contains('is-contrast-sheet')).toBe(true);
     const cell = compiled.querySelector('td.matrix-cell') as HTMLElement;
-    expect(cell.style.backgroundColor).toBe('rgb(255, 255, 255)');
-    expect(cell.style.color).toBe('rgb(0, 0, 0)');
+    // Colors are enabled by default: contrast must keep the precipitate color (#F5F4EF for BaSO₄).
+    expect(cell.style.backgroundColor).toBe('rgb(245, 244, 239)');
+    expect(cell.style.color).toBe('rgb(24, 24, 27)');
+    expect(app.legendBg('N')).toBe('#FBEAE7');
+    expect(app.legendInk('N')).toBe('#18181B');
+    expect(compiled.querySelector('.legend-contrast-grid')).not.toBeNull();
+    expect(compiled.querySelector('.legend-contrast-grid')?.textContent).toContain('растворяется');
+    expect(compiled.querySelector('.legend-contrast-grid .legend-box.status-p')).not.toBeNull();
+
+    // Turning the color flags off must fall back to pure monochrome (white / black).
+    app.showSolubilityColors.set(false);
+    app.showPrecipitateColors.set(false);
+    fixture.detectChanges();
+    const monoCell = compiled.querySelector('td.matrix-cell') as HTMLElement;
+    expect(monoCell.style.backgroundColor).toBe('rgb(255, 255, 255)');
+    expect(monoCell.style.color).toBe('rgb(0, 0, 0)');
     expect(app.legendBg('N')).toBe('#ffffff');
     expect(app.legendInk('N')).toBe('#000000');
-    expect(compiled.querySelector('.legend-contrast-grid')).not.toBeNull();
-    expect(compiled.querySelector('.legend-contrast-grid')?.textContent).toContain('«Р» – растворяется');
 
     app.densityMode.set('compact');
     app.showFormulas.set(false);
@@ -807,5 +819,34 @@ describe('App Component — Interactive Solubility Constructor', () => {
     expect(matrix.classList.contains('density-compact')).toBe(true);
     expect(matrix.classList.contains('no-formulas')).toBe(true);
     expect(compiled.querySelector('.cell-mark')?.textContent?.trim()).toBe('Н');
+  });
+
+  it('applies interface corner radius via #ui-radius-input without touching the table', () => {
+    const fixture = TestBed.createComponent(App);
+    const app = fixture.componentInstance;
+    fixture.detectChanges();
+    const compiled = fixture.nativeElement as HTMLElement;
+
+    const shell = compiled.querySelector('.app-shell') as HTMLElement;
+    expect(shell.style.getPropertyValue('--ui-radius-num')).toBe('8');
+
+    const radius = compiled.querySelector('#ui-radius-input') as HTMLInputElement;
+    expect(radius).not.toBeNull();
+    radius.value = '16';
+    radius.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+
+    expect(app.interfaceRadius()).toBe(16);
+    expect(shell.style.getPropertyValue('--ui-radius-num')).toBe('16');
+    // The whole table (sheet + cells) intentionally stays outside the rounding scope.
+    const sheet = compiled.querySelector('.sheet-card') as HTMLElement;
+    expect(sheet.style.getPropertyValue('--ui-radius-num')).toBe('');
+    expect(compiled.querySelector('table.solubility-matrix')).not.toBeNull();
+    expect(compiled.querySelector('.sheet-card')?.classList.contains('is-contrast-sheet')).toBe(false);
+
+    app.resetInterfaceRadius();
+    fixture.detectChanges();
+    expect(app.interfaceRadius()).toBe(8);
+    expect(shell.style.getPropertyValue('--ui-radius-num')).toBe('8');
   });
 });

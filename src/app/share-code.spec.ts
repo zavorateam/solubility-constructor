@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createDefaultConfig, sanitizePersistedConfig, validateCustomIon } from './chemistry';
+import { createDefaultConfig, sanitizePersistedConfig, validateCustomIon, type PersistedConfig } from './chemistry';
 import {
   buildSafeExportFilename,
   decodeShareCode,
@@ -11,23 +11,24 @@ import {
   VITAL_KEY_LENGTH,
 } from './share-code';
 
-function buildRawLegacySol1Code(payload: unknown): string {
-  const plain = new TextEncoder().encode(JSON.stringify(payload));
+function crc32ForTest(bytes: Uint8Array): number {
   let crc = 0xffffffff;
-  for (const b of plain) {
+  for (const b of bytes) {
     crc ^= b;
     for (let k = 0; k < 8; k += 1) {
       crc = (crc & 1) !== 0 ? 0xedb88320 ^ (crc >>> 1) : crc >>> 1;
     }
   }
-  crc = (crc ^ 0xffffffff) >>> 0;
+  return (crc ^ 0xffffffff) >>> 0;
+}
 
-  const out = new Uint8Array(13 + plain.length);
-  out.set([83, 79, 76, 49, 0], 0);
+function wrapLegacySol1(plain: Uint8Array, compFlag: number, body: Uint8Array): string {
+  const out = new Uint8Array(13 + body.length);
+  out.set([83, 79, 76, 49, compFlag], 0);
   const view = new DataView(out.buffer);
   view.setUint32(5, plain.length >>> 0, false);
-  view.setUint32(9, crc, false);
-  out.set(plain, 13);
+  view.setUint32(9, crc32ForTest(plain), false);
+  out.set(body, 13);
 
   let rawNum = 0n;
   for (const b of out) {
@@ -36,17 +37,80 @@ function buildRawLegacySol1Code(payload: unknown): string {
   return (rawNum * 98765432123456789n + 271828182845904523536028747135266249n).toString(10);
 }
 
-describe('Share Code Codec — SOL1 BigInt + CRC32', () => {
-  it('encodes and decodes default configuration cleanly as numeric digits', async () => {
+function buildRawLegacySol1Code(payload: unknown): string {
+  const plain = new TextEncoder().encode(JSON.stringify(payload));
+  return wrapLegacySol1(plain, 0, plain);
+}
+
+async function gzipForTest(bytes: Uint8Array): Promise<Uint8Array> {
+  const copy = new Uint8Array(bytes.length);
+  copy.set(bytes);
+  const source = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(copy);
+      controller.close();
+    },
+  });
+  const cs = new CompressionStream('gzip') as unknown as TransformStream<Uint8Array, Uint8Array>;
+  return new Uint8Array(await new Response(source.pipeThrough(cs)).arrayBuffer());
+}
+
+// Mirrors the codec's compact payload shape (same short keys, only values differing from defaults)
+// so the legacy decimal code below encodes the exact same JSON the new S2 codec would use.
+const COMPACT_KEY_PAIRS: readonly (readonly [keyof PersistedConfig, string])[] = [
+  ['metals', 'm'],
+  ['anions', 'a'],
+  ['customCations', 'cc'],
+  ['customAnions', 'ca'],
+  ['theme', 't'],
+  ['font', 'f'],
+  ['tableFontSize', 'tf'],
+  ['interfaceRadius', 'ur'],
+  ['paperSize', 'p'],
+  ['orientation', 'o'],
+  ['densityMode', 'd'],
+  ['threshold', 'th'],
+  ['statusBackgrounds', 'sb'],
+  ['showFormulas', 'sf'],
+  ['showSolubilityColors', 'sc'],
+  ['showPrecipitateColors', 'sp'],
+  ['showActivitySeries', 'sa'],
+  ['showActivityIntervals', 'si'],
+  ['activity', 'ac'],
+  ['activityRules', 'ar'],
+  ['cellOverrides', 'co'],
+];
+
+function buildCompactEquivalentPayload(config: PersistedConfig): Record<string, unknown> {
+  const defaults = createDefaultConfig();
+  const payload: Record<string, unknown> = {};
+  for (const [longKey, shortKey] of COMPACT_KEY_PAIRS) {
+    if (JSON.stringify(config[longKey]) !== JSON.stringify(defaults[longKey])) {
+      payload[shortKey] = config[longKey];
+    }
+  }
+  return payload;
+}
+
+describe('Share Code Codec — compact S2 base36 + legacy SOL1', () => {
+  it('encodes and decodes default configuration as a short base36 S2 code', async () => {
     const def = createDefaultConfig();
     const code = await encodeShareCode(def);
-    expect(/^\d{10,}$/.test(code)).toBe(true);
+    const legacyCode = buildRawLegacySol1Code(buildCompactEquivalentPayload(def));
+    expect(/^S2[0-9A-Z]+$/.test(code)).toBe(true);
+    expect(/^\d+$/.test(code)).toBe(false);
+    expect(code.length).toBeLessThan(60);
+    // Decimal legacy code for the very same JSON is ~2.8x longer.
+    expect(legacyCode.length).toBeGreaterThan(code.length * 2);
 
     const decoded = await decodeShareCode(code);
     expect(decoded).toEqual(def);
+
+    // Base36 is case-insensitive and copy/URL friendly.
+    await expect(decodeShareCode(code.toLowerCase())).resolves.toEqual(def);
   });
 
-  it('preserves all 19 variable settings across encode/decode roundtrip', async () => {
+  it('preserves all 21 variable settings (incl. interfaceRadius and activity rule font size) across roundtrip', async () => {
     const customCat = validateCustomIon({
       kind: 'cation',
       id: 'xc_vo2',
@@ -63,7 +127,7 @@ describe('Share Code Codec — SOL1 BigInt + CRC32', () => {
     }).anion!;
 
     const base = createDefaultConfig();
-    const customConfig = {
+    const customConfig: PersistedConfig = {
       ...base,
       metals: ['Na1', 'xc_vo2'],
       anions: ['Cl1', 'NO3', 'xa_s2o3'],
@@ -72,6 +136,7 @@ describe('Share Code Codec — SOL1 BigInt + CRC32', () => {
       theme: 'dark' as const,
       font: 'Georgia',
       tableFontSize: 17.5,
+      interfaceRadius: 14,
       paperSize: 'A3' as const,
       orientation: 'portrait' as const,
       densityMode: 'compact' as const,
@@ -100,6 +165,7 @@ describe('Share Code Codec — SOL1 BigInt + CRC32', () => {
           members: ['Li', 'K', 'Na'],
           color: '#0F766E',
           note: 'Реагируют с холодной водой',
+          fontSize: 12.5,
         },
       ],
       cellOverrides: {
@@ -107,10 +173,41 @@ describe('Share Code Codec — SOL1 BigInt + CRC32', () => {
       },
     };
 
+    const compactPayload = buildCompactEquivalentPayload(customConfig);
+    const legacyCode = buildRawLegacySol1Code(compactPayload);
     const code = await encodeShareCode(customConfig);
-    const decoded = await decodeShareCode(`https://example.com/table#s=${code}`);
 
+    expect(/^S2[0-9A-Z]+$/.test(code)).toBe(true);
+    // Absolute cap: the rich 21-setting config stays around 1k chars thanks to the
+    // activity-rules delta (the former format needed ~2.5k for the same settings).
+    // The decimal legacy value is kept above only as a sanity reference.
+    expect(code.length).toBeLessThan(1200);
+    expect(code.length).toBeLessThan(legacyCode.length);
+
+    const decoded = await decodeShareCode(`https://example.com/table#s=${code}`);
     expect(decoded).toEqual(customConfig);
+    expect(decoded.interfaceRadius).toBe(14);
+    expect(decoded.tableFontSize).toBe(17.5);
+    expect(decoded.activityRules.find((rule) => rule.id === 'custom_rule_1')?.fontSize).toBe(12.5);
+  });
+
+  it('serializes activity rules as a compact delta when only a rule font size changes', async () => {
+    const base = createDefaultConfig();
+    const edited: PersistedConfig = {
+      ...base,
+      activityRules: base.activityRules.map((rule, index) =>
+        index === 0 ? { ...rule, fontSize: 12.5 } : rule,
+      ),
+    };
+
+    const code = await encodeShareCode(edited);
+    expect(/^S2[0-9A-Z]+$/.test(code)).toBe(true);
+    // A single changed rule must not drag the whole default rule array into the payload.
+    expect(code.length).toBeLessThan(400);
+
+    const decoded = await decodeShareCode(code);
+    expect(decoded).toEqual(edited);
+    expect(decoded.activityRules[0]?.fontSize).toBe(12.5);
   });
 
   it('remains backwards-compatible with older/minimal SOL1 payloads missing newer fields', async () => {
@@ -128,9 +225,30 @@ describe('Share Code Codec — SOL1 BigInt + CRC32', () => {
     expect(decoded.theme).toBe('paper');
     expect(decoded.font).toBe(defaults.font);
     expect(decoded.paperSize).toBe(defaults.paperSize);
+    expect(decoded.interfaceRadius).toBe(defaults.interfaceRadius);
     expect(decoded.showSolubilityColors).toBe(true);
     expect(decoded.showActivityIntervals).toBe(true);
     expect(decoded.cellOverrides).toEqual({});
+  });
+
+  it('remains backwards-compatible with legacy compressed SOL1 payloads carrying the gzip flag', async () => {
+    const legacyPayload = {
+      metals: ['Na1', 'Ca2'],
+      anions: ['Cl1', 'SO4'],
+      theme: 'paper',
+      font: 'Georgia',
+      interfaceRadius: 12,
+    };
+    const plain = new TextEncoder().encode(JSON.stringify(legacyPayload));
+    const legacyCode = wrapLegacySol1(plain, 1, await gzipForTest(plain));
+    const decoded = await decodeShareCode(legacyCode);
+
+    expect(decoded.metals).toEqual(['Na1', 'Ca2']);
+    expect(decoded.anions).toEqual(['Cl1', 'SO4']);
+    expect(decoded.theme).toBe('paper');
+    expect(decoded.font).toBe('Georgia');
+    expect(decoded.interfaceRadius).toBe(12);
+    expect(decoded.paperSize).toBe(createDefaultConfig().paperSize);
   });
 
   it('sanitizes prototype pollution attempts, control chars, and excludes PII fields', () => {
@@ -150,22 +268,40 @@ describe('Share Code Codec — SOL1 BigInt + CRC32', () => {
     });
   });
 
-  it('extracts share codes from hash, query params, and raw numeric strings', () => {
-    const sample = '123456789012345';
-    expect(extractShareCode(`https://app.test/#s=${sample}`)).toBe(sample);
-    expect(extractShareCode(`https://app.test/?s=${sample}`)).toBe(sample);
-    expect(extractShareCode(`  ${sample}  `)).toBe(sample);
+  it('extracts share codes from hash/query params and raw strings (legacy numeric and new alphanumeric)', () => {
+    const legacySample = '123456789012345';
+    const s2Sample = 'S2ABCD1234EFGH5678';
+
+    expect(extractShareCode(`https://app.test/#s=${legacySample}`)).toBe(legacySample);
+    expect(extractShareCode(`https://app.test/?s=${legacySample}`)).toBe(legacySample);
+    expect(extractShareCode(`https://app.test/?x=1&s=${legacySample}`)).toBe(legacySample);
+    expect(extractShareCode(`  ${legacySample}  `)).toBe(legacySample);
+
+    expect(extractShareCode(`https://app.test/#s=${s2Sample}`)).toBe(s2Sample);
+    expect(extractShareCode(`https://app.test/?s=${s2Sample}`)).toBe(s2Sample);
+    expect(extractShareCode(`https://app.test/?x=1&s=${s2Sample}`)).toBe(s2Sample);
+    expect(extractShareCode(`  ${s2Sample}  `)).toBe(s2Sample);
+
+    expect(extractShareCode('123 456 789 012 345')).toBe('123456789012345');
+    expect(extractShareCode('S2 ABCD 1234 EFGH 5678')).toBe('S2ABCD1234EFGH5678');
+
     expect(extractShareCode('abc')).toBe('');
     expect(extractShareCode('12345')).toBe('');
+    expect(extractShareCode('S2SHORT')).toBe('');
+    expect(extractShareCode('not-a-code')).toBe('');
   });
 
-  it('rejects corrupted or oversized share codes deterministically', async () => {
+  it('rejects corrupted, wrong-prefix, and oversized share codes deterministically', async () => {
     const code = await encodeShareCode(createDefaultConfig());
-    const lastDigit = code.slice(-1);
-    const flippedLast = lastDigit === '9' ? '8' : '9';
-    const corrupted = code.slice(0, -1) + flippedLast;
 
+    // Flip the least significant character: header survives, CRC32 must not.
+    const lastChar = code.slice(-1);
+    const flippedLast = lastChar === 'Z' ? 'Y' : 'Z';
+    const corrupted = code.slice(0, -1) + flippedLast;
     await expect(decodeShareCode(corrupted)).rejects.toThrow();
+
+    await expect(decodeShareCode(`X2${code.slice(2)}`)).rejects.toThrow();
+    await expect(decodeShareCode(`S2${'A'.repeat(80)}`)).rejects.toThrow();
     await expect(decodeShareCode('not-a-code')).rejects.toThrow();
     await expect(decodeShareCode('9'.repeat(100_005))).rejects.toThrow();
   });
@@ -283,4 +419,3 @@ describe('Share Code Codec — SOL1 BigInt + CRC32', () => {
     expect(restored.threshold).toEqual({ insoluble: 0.25, soluble: 0.75 });
   });
 });
-
