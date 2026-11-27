@@ -93,6 +93,15 @@ import {
   extractVitalDataKey,
 } from './share-code';
 
+function buildSteppedOptions(min: number, max: number, step: number): readonly number[] {
+  const count = Math.round((max - min) / step);
+  const options: number[] = [];
+  for (let index = 0; index <= count; index += 1) {
+    options.push(Math.round((min + index * step) * 2) / 2);
+  }
+  return options;
+}
+
 interface ElectronBridge {
   readonly isElectron?: boolean;
   readonly printSheet?: (options?: {
@@ -1012,64 +1021,36 @@ const CELL_STATUS_CHOICES: readonly {
               </select>
             </div>
 
-            <div class="control-row font-size-control">
-              <div class="font-size-head">
-                <label for="table-font-size-input" class="control-label">Размер шрифта таблицы</label>
-                <div class="font-size-meta">
-                  <span class="font-size-value tabular-nums">{{ tableFontSize() }} pt</span>
-                  @if (tableFontSize() !== defaultTableFontSize) {
-                    <button
-                      type="button"
-                      class="text-link-btn neutral"
-                      (click)="resetTableFontSize()"
-                      title="Сбросить размер шрифта (13 pt)"
-                    >
-                      Сброс
-                    </button>
-                  }
-                </div>
-              </div>
-              <input
-                id="table-font-size-input"
-                type="range"
-                class="range-input"
-                [min]="tableFontSizeMin"
-                [max]="tableFontSizeMax"
-                step="0.5"
+            <div class="control-row">
+              <label for="table-font-size-select" class="control-label">Размер шрифта таблицы</label>
+              <select
+                id="table-font-size-select"
+                class="select-field"
                 [value]="tableFontSize()"
-                (input)="onTableFontSizeInput($event)"
-                aria-label="Размер шрифта таблицы в пунктах"
-              />
+                (change)="onTableFontSizeChange($event)"
+              >
+                @for (sz of tableFontSizes; track sz) {
+                  <option [value]="sz" [selected]="sz === tableFontSize()">
+                    {{ sz }} pt@if (sz === defaultTableFontSize) { (по умолчанию)}
+                  </option>
+                }
+              </select>
             </div>
 
-            <div class="control-row font-size-control">
-              <div class="font-size-head">
-                <label for="ui-radius-input" class="control-label">Скругление интерфейса</label>
-                <div class="font-size-meta">
-                  <span class="font-size-value tabular-nums">{{ interfaceRadius() }}</span>
-                  @if (interfaceRadius() !== defaultInterfaceRadius) {
-                    <button
-                      type="button"
-                      class="text-link-btn neutral"
-                      (click)="resetInterfaceRadius()"
-                      title="Сбросить скругление интерфейса (8 px)"
-                    >
-                      Сброс
-                    </button>
-                  }
-                </div>
-              </div>
-              <input
-                id="ui-radius-input"
-                type="range"
-                class="range-input"
-                [min]="interfaceRadiusMin"
-                [max]="interfaceRadiusMax"
-                step="1"
+            <div class="control-row">
+              <label for="ui-radius-select" class="control-label">Скругление интерфейса</label>
+              <select
+                id="ui-radius-select"
+                class="select-field"
                 [value]="interfaceRadius()"
-                (input)="onInterfaceRadiusInput($event)"
-                aria-label="Скругление элементов интерфейса в пикселях (таблица не затрагивается)"
-              />
+                (change)="onInterfaceRadiusChange($event)"
+              >
+                @for (px of interfaceRadiusOptions; track px) {
+                  <option [value]="px" [selected]="px === interfaceRadius()">
+                    {{ px }} px@if (px === defaultInterfaceRadius) { (по умолчанию)}
+                  </option>
+                }
+              </select>
               <span class="font-size-hint">Не влияет на таблицу — только на элементы управления.</span>
             </div>
 
@@ -2185,7 +2166,7 @@ const CELL_STATUS_CHOICES: readonly {
               Буквенно-цифровой код содержит выбранные ионы, пользовательские ионы, пороги, цвета, тему, шрифт, скругление интерфейса, параметры листа, ряд активности и правки ячеек.
             </p>
             <label class="rule-field-label" for="shareCodeOutput">
-              <span>Код конфигурации (короче и с буквами)</span>
+              <span>Код конфигурации</span>
               <textarea
                 id="shareCodeOutput"
                 class="textarea-field"
@@ -2684,11 +2665,17 @@ export class App {
   readonly defaultTableFontSize = DEFAULT_TABLE_FONT_SIZE;
   readonly tableFontSizeMin = TABLE_FONT_SIZE_MIN;
   readonly tableFontSizeMax = TABLE_FONT_SIZE_MAX;
+  readonly tableFontSizes = buildSteppedOptions(TABLE_FONT_SIZE_MIN, TABLE_FONT_SIZE_MAX, 0.5);
   readonly defaultActivityLabelFontSize = DEFAULT_ACTIVITY_LABEL_FONT_SIZE;
   readonly activityLabelFontSizes = ACTIVITY_LABEL_FONT_SIZES;
   readonly defaultInterfaceRadius = DEFAULT_INTERFACE_RADIUS;
   readonly interfaceRadiusMin = INTERFACE_RADIUS_MIN;
   readonly interfaceRadiusMax = INTERFACE_RADIUS_MAX;
+  readonly interfaceRadiusOptions = buildSteppedOptions(
+    INTERFACE_RADIUS_MIN,
+    INTERFACE_RADIUS_MAX,
+    1,
+  );
 
   readonly customCations = signal<readonly Cation[]>([]);
   readonly customAnions = signal<readonly Anion[]>([]);
@@ -3712,24 +3699,16 @@ export class App {
     this.fontId.set(getFontOption(val).id);
   }
 
-  onTableFontSizeInput(event: Event): void {
-    const raw = Number((event.target as HTMLInputElement).value);
+  onTableFontSizeChange(event: Event): void {
+    const raw = Number((event.target as HTMLSelectElement).value);
     if (Number.isFinite(raw)) {
       this.tableFontSize.set(normalizeTableFontSize(raw));
     }
   }
 
-  resetTableFontSize(): void {
-    this.tableFontSize.set(DEFAULT_TABLE_FONT_SIZE);
-  }
-
-  onInterfaceRadiusInput(event: Event): void {
-    const raw = Number((event.target as HTMLInputElement).value);
+  onInterfaceRadiusChange(event: Event): void {
+    const raw = Number((event.target as HTMLSelectElement).value);
     this.interfaceRadius.set(normalizeInterfaceRadius(raw));
-  }
-
-  resetInterfaceRadius(): void {
-    this.interfaceRadius.set(DEFAULT_INTERFACE_RADIUS);
   }
 
   onPaperSizeChange(event: Event): void {

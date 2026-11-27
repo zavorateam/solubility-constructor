@@ -769,7 +769,7 @@ describe('App Component — Interactive Solubility Constructor', () => {
     expect(fe6Ids).toContain('Fe6');
   });
 
-  it('adjusts table font size via #table-font-size-input and keeps status colors in contrast mode when color flags are on', () => {
+  it('adjusts table font size via #table-font-size-select and keeps status colors in contrast mode when color flags are on', () => {
     const fixture = TestBed.createComponent(App);
     const app = fixture.componentInstance;
     app.clearAll();
@@ -778,10 +778,12 @@ describe('App Component — Interactive Solubility Constructor', () => {
     fixture.detectChanges();
 
     const compiled = fixture.nativeElement as HTMLElement;
-    const slider = compiled.querySelector('#table-font-size-input') as HTMLInputElement;
-    expect(slider).not.toBeNull();
-    slider.value = '17.5';
-    slider.dispatchEvent(new Event('input'));
+    const fontSelect = compiled.querySelector('#table-font-size-select') as HTMLSelectElement;
+    expect(fontSelect).not.toBeNull();
+    expect(fontSelect.tagName).toBe('SELECT');
+    expect(fontSelect.querySelectorAll('option').length).toBe(app.tableFontSizes.length);
+    fontSelect.value = '17.5';
+    fontSelect.dispatchEvent(new Event('change'));
     fixture.detectChanges();
 
     const sheetCard = compiled.querySelector('.sheet-card') as HTMLElement;
@@ -821,7 +823,7 @@ describe('App Component — Interactive Solubility Constructor', () => {
     expect(compiled.querySelector('.cell-mark')?.textContent?.trim()).toBe('Н');
   });
 
-  it('applies interface corner radius via #ui-radius-input without touching the table', () => {
+  it('applies interface corner radius via #ui-radius-select without touching the table', () => {
     const fixture = TestBed.createComponent(App);
     const app = fixture.componentInstance;
     fixture.detectChanges();
@@ -830,10 +832,12 @@ describe('App Component — Interactive Solubility Constructor', () => {
     const shell = compiled.querySelector('.app-shell') as HTMLElement;
     expect(shell.style.getPropertyValue('--ui-radius-num')).toBe('8');
 
-    const radius = compiled.querySelector('#ui-radius-input') as HTMLInputElement;
-    expect(radius).not.toBeNull();
-    radius.value = '16';
-    radius.dispatchEvent(new Event('input'));
+    const radiusSelect = compiled.querySelector('#ui-radius-select') as HTMLSelectElement;
+    expect(radiusSelect).not.toBeNull();
+    expect(radiusSelect.tagName).toBe('SELECT');
+    expect(radiusSelect.querySelectorAll('option').length).toBe(app.interfaceRadiusOptions.length);
+    radiusSelect.value = '16';
+    radiusSelect.dispatchEvent(new Event('change'));
     fixture.detectChanges();
 
     expect(app.interfaceRadius()).toBe(16);
@@ -844,7 +848,8 @@ describe('App Component — Interactive Solubility Constructor', () => {
     expect(compiled.querySelector('table.solubility-matrix')).not.toBeNull();
     expect(compiled.querySelector('.sheet-card')?.classList.contains('is-contrast-sheet')).toBe(false);
 
-    app.resetInterfaceRadius();
+    radiusSelect.value = '8';
+    radiusSelect.dispatchEvent(new Event('change'));
     fixture.detectChanges();
     expect(app.interfaceRadius()).toBe(8);
     expect(shell.style.getPropertyValue('--ui-radius-num')).toBe('8');
