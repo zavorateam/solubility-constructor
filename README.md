@@ -7,10 +7,9 @@
 генерацией химических формул, редактированием статусов, справочником ФИПИ и экспортом
 (DOCX / CSV / PDF). Работает полностью в браузере и в виде десктопного приложения на Electron.
 
-> **Статус: чистый вайбкод.** Проект целиком создан AI-ассистентом («pure vibecode»), без
+> **Этот проект — чистый вайбкод.** Проект целиком создан AI-ассистентом, без
 > ручной ревизии уровня production. Код протестирован базовыми юнит-тестами и проверен на
-> запуск, но перед использованием в ответственных задачах проведите собственную проверку и
-> аудит безопасности.
+> запуск, но перед использованием в ответственных задачах проведите собственную проверку.
 
 ## Возможности
 
@@ -20,12 +19,11 @@
 - Пресеты ФИПИ и окислительно-восстановительные наборы.
 - Экспорт в DOCX, CSV и PDF; печать; шеринг через компактный буквенно-цифровой share-код в URL/хэше.
 - Настройки интерфейса: скругление элементов, тема, шрифт и размер шрифта таблицы.
-- Полностью клиентская архитектура: нет backend, нет телеметрии, нет внешних запросов в
-  готовой offline-сборке.
+- Полностью клиентская архитектура: нет backend, нет телеметрии, нет внешних запросов в готовой offline-сборке.
 
 ## Стек
 
-- Angular 21 (standalone-компоненты, Angular Material/CDK, Tailwind CSS 4)
+- Angular 21 (Angular Material/CDK, Tailwind CSS 4)
 - TypeScript 5.9, RxJS
 - Electron (десктопные сборки), electron-builder
 - Vitest (юнит-тесты)
@@ -49,7 +47,6 @@ npm run dev        # http://127.0.0.1:3000
 # Angular production build + self-contained standalone HTML
 npm run build
 # → dist/standalone/index.html и dist/standalone/solubility-table.html
-#   (один файл, всё inline: JS, CSS, шрифты, favicon; работает по file:// без backend)
 ```
 
 Десктопные сборки (5 целей):
@@ -70,7 +67,7 @@ npm run compile -- linux_64   # отдельная цель
 Артефакты складываются в `dist/desktop/<target>/`.
 
 > **Linux / AppImage и FUSE.** Для запуска AppImage нужен FUSE 2 (`libfuse.so.2` + `fusermount`):
-> - **Gentoo / vltkOS:** `sudo emerge --oneshot --ask=n sys-fs/fuse:0`
+> - **Gentoo:** `sudo emerge --oneshot --ask=n sys-fs/fuse:0`
 > - Debian/Ubuntu: `sudo apt install libfuse2`; Arch/CachyOS: `sudo pacman -S fuse2`
 > - **без установки** — авто-распаковка:
 >   `APPIMAGE_EXTRACT_AND_RUN=1 ./dist/desktop/linux_64/SolubilityConstructor-linux-x86_64.AppImage`
@@ -104,12 +101,8 @@ node --test scripts/build-scripts.test.mjs    # тесты скриптов сб
 
 ## Безопасность данных
 
-- **Секреты не коммитятся.** В репозитории нет реальных API-ключей. `.env*` исключён в
-  `.gitignore`, оставлен только `.env.example` с плейсхолдерами.
 - **Нет backend и телеметрии.** Приложение исполняется целиком на клиенте; offline-сборка
   (`dist/standalone/*.html`) не содержит внешних `http(s)`-зависимостей.
-- **Не добавляйте ключи в код.** Если форкаете/развиваете проект — храните ключи только в
-  локальном `.env.local` (он игнорируется git) или в секретах CI.
 - Данные пользователя (настройки таблиц) сохраняются только в `localStorage` браузера.
 
 ### Результаты аудита
