@@ -7,41 +7,85 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
   contents: read
 
+env:
+  # Electron binary is not needed for lint / web build / unit tests.
+  ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+
 jobs:
-  build-and-test:
-    name: Build & test
+  # Stage 1 — static checks. Each stage is an independent job with its own status.
+  lint:
+    name: Lint
     runs-on: ubuntu-latest
-    env:
-      # Electron binary is not needed for the web build / unit tests.
-      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: 24
           cache: npm
-
       - name: Install dependencies
         run: npm ci
+      - name: Lint
+        run: npm run lint
 
-      - name: Build Angular app + standalone HTML
-        run: npm run build
-
-      - name: Test build scripts
-        run: node --test scripts/build-scripts.test.mjs
-
+  # Stage 1 — unit tests (Angular/Vitest).
+  unit-tests:
+    name: Unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
       - name: Unit tests
         run: npm run test -- --watch=false
 
+  # Stage 1 — build tooling tests (node:test).
+  script-tests:
+    name: Build-script tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      - name: Test build scripts
+        run: node --test scripts/build-scripts.test.mjs
+
+  # Stage 2 — production web build, gated by all Stage 1 jobs.
+  build:
+    name: Build web bundle
+    needs: [lint, unit-tests, script-tests]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      - name: Build Angular app + standalone HTML
+        run: npm run build
       - name: Upload standalone HTML
         uses: actions/upload-artifact@v4
         with:
