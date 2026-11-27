@@ -179,6 +179,7 @@ jobs:
           mkdir -p release-assets/flat
           find release-assets -type f \
             \( -name '*.exe' -o -name '*.AppImage' -o -name '*.tar.gz' \) \
+            ! -path '*-unpacked/*' ! -name 'elevate.exe' \
             -exec cp {} release-assets/flat/ \;
           cp release-assets/standalone/index.html release-assets/flat/solubility-table.html || true
           ls -lh release-assets/flat
