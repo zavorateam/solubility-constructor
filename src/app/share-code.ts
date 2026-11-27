@@ -14,14 +14,23 @@ const MAGIC: readonly [number, number, number, number] = [83, 79, 76, 49]; // "S
 const MAX_CODE_CHARS = 100_000;
 const MAX_PLAIN_BYTES = 512 * 1024;
 
-export const VITAL_KEY_LENGTH = 29;
-const VITAL_VERSION = 1n;
-const VITAL_CATION_BITS = 56;
-const VITAL_ANION_BITS = 31;
+export const VITAL_KEY_LENGTH = 38;
+const VITAL_VERSION = 2n;
+const VITAL_CATION_BITS = 60;
+const VITAL_ANION_BITS = 72;
 const VITAL_ACTIVITY_BITS = 27;
-const VITAL_PAYLOAD_BITS = 4 + VITAL_CATION_BITS + VITAL_ANION_BITS + VITAL_ACTIVITY_BITS + 7 + 7; // 132 bits
-const VITAL_PAYLOAD_BYTES = 17; // ceil(132 / 8)
-const VITAL_TOTAL_LIMIT = 1n << BigInt(VITAL_PAYLOAD_BITS + 16); // 148 bits < 36^29
+const VITAL_PAYLOAD_BITS = 4 + VITAL_CATION_BITS + VITAL_ANION_BITS + VITAL_ACTIVITY_BITS + 7 + 7; // 177 bits
+const VITAL_PAYLOAD_BYTES = 23; // ceil(177 / 8)
+const VITAL_TOTAL_LIMIT = 1n << BigInt(VITAL_PAYLOAD_BITS + 16); // 193 bits < 36^38
+
+const V1_KEY_LENGTH = 29;
+const V1_VERSION = 1n;
+const V1_CATION_BITS = 56;
+const V1_ANION_BITS = 31;
+const V1_ACTIVITY_BITS = 27;
+const V1_PAYLOAD_BITS = 4 + V1_CATION_BITS + V1_ANION_BITS + V1_ACTIVITY_BITS + 7 + 7; // 132 bits
+const V1_PAYLOAD_BYTES = 17; // ceil(132 / 8)
+const V1_TOTAL_LIMIT = 1n << BigInt(V1_PAYLOAD_BITS + 16); // 148 bits < 36^29
 
 const CRC32_TABLE: Uint32Array = (() => {
   const table = new Uint32Array(256);
@@ -64,17 +73,18 @@ function bigIntToFixedBytes(value: bigint, length: number): Uint8Array {
   return out;
 }
 
-function deriveVitalMask132(crc16: number): bigint {
+function deriveVitalMask(crc16: number, payloadBits: number): bigint {
   let state = (((crc16 ^ 0x9e37) & 0xffff) | 0x00010000) >>> 0;
   let mask = 0n;
-  for (let i = 0; i < 5; i += 1) {
+  const words = Math.ceil(payloadBits / 32);
+  for (let i = 0; i < words; i += 1) {
     state ^= state << 13;
     state ^= state >>> 17;
     state ^= state << 5;
     state >>>= 0;
     mask = (mask << 32n) | BigInt(state);
   }
-  return mask & ((1n << BigInt(VITAL_PAYLOAD_BITS)) - 1n);
+  return mask & ((1n << BigInt(payloadBits)) - 1n);
 }
 
 function packIdBitmask(selectedIds: readonly string[], catalogIds: readonly string[], maxBits: number): bigint {
@@ -130,7 +140,7 @@ export function encodeVitalDataKey(config: PersistedConfig): string {
 
   const payloadBytes = bigIntToFixedBytes(payload, VITAL_PAYLOAD_BYTES);
   const crc16 = crc16Ccitt(payloadBytes);
-  const maskedPayload = payload ^ deriveVitalMask132(crc16);
+  const maskedPayload = payload ^ deriveVitalMask(crc16, VITAL_PAYLOAD_BITS);
   const packed = (maskedPayload << 16n) | BigInt(crc16);
 
   return packed.toString(36).toUpperCase().padStart(VITAL_KEY_LENGTH, '0');
@@ -142,13 +152,18 @@ export function extractVitalDataKey(rawInput: string): string {
     return '';
   }
 
-  const filenameMatch = /(?:^|[^0-9A-Z])([0-9A-Z]{29})(?=$|[^0-9A-Z])/i.exec(trimmed);
-  if (filenameMatch?.[1] && /^[0-9A-Z]{29}$/.test(filenameMatch[1])) {
-    return filenameMatch[1];
+  const filenameV2Match = /(?:^|[^0-9A-Z])([0-9A-Z]{38})(?=$|[^0-9A-Z])/i.exec(trimmed);
+  if (filenameV2Match?.[1] && /^[0-9A-Z]{38}$/.test(filenameV2Match[1])) {
+    return filenameV2Match[1];
+  }
+
+  const filenameV1Match = /(?:^|[^0-9A-Z])([0-9A-Z]{29})(?=$|[^0-9A-Z])/i.exec(trimmed);
+  if (filenameV1Match?.[1] && /^[0-9A-Z]{29}$/.test(filenameV1Match[1])) {
+    return filenameV1Match[1];
   }
 
   const compact = trimmed.replace(/[\s-]+/g, '');
-  if (/^[0-9A-Z]{29}$/.test(compact)) {
+  if (/^[0-9A-Z]{38}$/.test(compact) || /^[0-9A-Z]{29}$/.test(compact)) {
     return compact;
   }
 
@@ -158,8 +173,17 @@ export function extractVitalDataKey(rawInput: string): string {
 export function decodeVitalDataKey(rawInput: string, baseConfig: PersistedConfig): PersistedConfig {
   const key = extractVitalDataKey(rawInput);
   if (!key) {
-    throw new Error('Короткий ключ данных не распознан (ожидается 29 буквенно-цифровых символов).');
+    throw new Error('Короткий ключ данных не распознан (ожидается 38 или 29 буквенно-цифровых символов).');
   }
+
+  const isLegacyV1 = key.length === V1_KEY_LENGTH;
+  const expectedVersion = isLegacyV1 ? V1_VERSION : VITAL_VERSION;
+  const cationBits = isLegacyV1 ? V1_CATION_BITS : VITAL_CATION_BITS;
+  const anionBits = isLegacyV1 ? V1_ANION_BITS : VITAL_ANION_BITS;
+  const activityBits = isLegacyV1 ? V1_ACTIVITY_BITS : VITAL_ACTIVITY_BITS;
+  const payloadBits = isLegacyV1 ? V1_PAYLOAD_BITS : VITAL_PAYLOAD_BITS;
+  const payloadBytesCount = isLegacyV1 ? V1_PAYLOAD_BYTES : VITAL_PAYLOAD_BYTES;
+  const totalLimit = isLegacyV1 ? V1_TOTAL_LIMIT : VITAL_TOTAL_LIMIT;
 
   let packed = 0n;
   for (const ch of key) {
@@ -170,14 +194,14 @@ export function decodeVitalDataKey(rawInput: string, baseConfig: PersistedConfig
     packed = packed * 36n + BigInt(digit);
   }
 
-  if (packed >= VITAL_TOTAL_LIMIT) {
+  if (packed >= totalLimit) {
     throw new Error('Ключ восстановления данных повреждён.');
   }
 
   const expectedCrc = Number(packed & 0xffffn);
   const maskedPayload = packed >> 16n;
-  const payload = maskedPayload ^ deriveVitalMask132(expectedCrc);
-  const payloadBytes = bigIntToFixedBytes(payload, VITAL_PAYLOAD_BYTES);
+  const payload = maskedPayload ^ deriveVitalMask(expectedCrc, payloadBits);
+  const payloadBytes = bigIntToFixedBytes(payload, payloadBytesCount);
 
   if (crc16Ccitt(payloadBytes) !== expectedCrc) {
     throw new Error('Контрольная сумма ключа данных не совпадает.');
@@ -188,32 +212,32 @@ export function decodeVitalDataKey(rawInput: string, baseConfig: PersistedConfig
   cursor >>= 7n;
   const insolInt = Number(cursor & 0x7fn);
   cursor >>= 7n;
-  const activityMask = cursor & ((1n << BigInt(VITAL_ACTIVITY_BITS)) - 1n);
-  cursor >>= BigInt(VITAL_ACTIVITY_BITS);
-  const anionMask = cursor & ((1n << BigInt(VITAL_ANION_BITS)) - 1n);
-  cursor >>= BigInt(VITAL_ANION_BITS);
-  const cationMask = cursor & ((1n << BigInt(VITAL_CATION_BITS)) - 1n);
-  cursor >>= BigInt(VITAL_CATION_BITS);
+  const activityMask = cursor & ((1n << BigInt(activityBits)) - 1n);
+  cursor >>= BigInt(activityBits);
+  const anionMask = cursor & ((1n << BigInt(anionBits)) - 1n);
+  cursor >>= BigInt(anionBits);
+  const cationMask = cursor & ((1n << BigInt(cationBits)) - 1n);
+  cursor >>= BigInt(cationBits);
   const version = cursor;
 
-  if (version !== VITAL_VERSION || insolInt > 100 || solInt > 100) {
+  if (version !== expectedVersion || insolInt > 100 || solInt > 100) {
     throw new Error('Неподдерживаемая версия или некорректные пороги в ключе данных.');
   }
 
   const metals = unpackIdBitmask(
     cationMask,
     CATIONS.map((c) => c.id),
-    VITAL_CATION_BITS,
+    cationBits,
   );
   const anions = unpackIdBitmask(
     anionMask,
     ANIONS.map((a) => a.id),
-    VITAL_ANION_BITS,
+    anionBits,
   );
   const activity = unpackIdBitmask(
     activityMask,
     ACTIVITY_SERIES.map((m) => m.id),
-    VITAL_ACTIVITY_BITS,
+    activityBits,
   );
   const threshold = normalizeThresholds({
     insoluble: insolInt / 100,
@@ -323,6 +347,7 @@ function compactConfigPayload(config: PersistedConfig): Record<string, unknown> 
     'customAnions',
     'theme',
     'font',
+    'tableFontSize',
     'paperSize',
     'orientation',
     'densityMode',

@@ -1,10 +1,12 @@
 import {
   DEFAULT_ACTIVITY_LABEL_FONT_SIZE,
+  DEFAULT_TABLE_FONT_SIZE,
   formatChargeSuperscript,
   getAnionDisplayTokens,
   getCationDisplayTokens,
   getFontOption,
   getThemeDefinition,
+  normalizeTableFontSize,
   PAPER_SIZES_MM,
   PAPER_SIZES_TWIPS,
   type ActivityIntervalLane,
@@ -12,6 +14,7 @@ import {
   type Anion,
   type Cation,
   type CompoundFormulaResult,
+  type DensityMode,
   type FormulaToken,
   type PaperOrientation,
   type PaperSize,
@@ -45,8 +48,10 @@ export interface ExportSheetInput {
   readonly statusBgMap: Readonly<Record<string, string>>;
   readonly paperSize?: PaperSize;
   readonly orientation?: PaperOrientation;
+  readonly densityMode?: DensityMode;
   readonly fontCss?: string;
   readonly wordFont?: string;
+  readonly tableFontSize?: number;
   readonly theme?: ThemeDefinition;
 }
 
@@ -396,11 +401,18 @@ export function zipStore(files: readonly (readonly [string, string | Uint8Array]
 
 export function buildDocxBytes(input: ExportSheetInput): Uint8Array {
   const theme = input.theme ?? getThemeDefinition('ege');
+  const isContrast = theme.id === 'contrast';
   const font = input.wordFont ?? getFontOption('Times New Roman').wordFont;
   const paper = wordHex(theme.paper, 'FFFFFF');
-  const headerCellFill = theme.id === 'ege' ? paper : wordHex(theme.headerBg, 'F4F3EE');
+  const headerCellFill = theme.id === 'ege' || isContrast ? paper : wordHex(theme.headerBg, 'F4F3EE');
   const ink = wordHex(theme.ink, '18181B');
   const border = wordHex(theme.lineStrong, '18181B');
+
+  const tableFontPt = normalizeTableFontSize(input.tableFontSize);
+  const fontScale = tableFontPt / DEFAULT_TABLE_FONT_SIZE;
+  const scaleHalfPt = (baseHalfPt: number, min = 10, max = 44): number =>
+    Math.max(min, Math.min(max, Math.round(baseHalfPt * fontScale)));
+  const outerBorderSz = isContrast ? '16' : '12';
 
   const paperSize = input.paperSize ?? 'A4';
   const orientation = input.orientation ?? 'landscape';
@@ -410,12 +422,29 @@ export function buildDocxBytes(input: ExportSheetInput): Uint8Array {
   const usable = pageWidthTwips - 680;
 
   const columns = input.cations.length + 1;
-  const firstWidth = Math.max(720, Math.round(usable * (orientation === 'portrait' ? 0.105 : 0.068)));
+  const firstRatio = (orientation === 'portrait' ? 0.11 : 0.072) * Math.max(0.95, Math.min(1.18, fontScale));
+  const firstWidth = Math.max(760, Math.min(Math.round(usable * 0.24), Math.round(usable * firstRatio)));
   const otherBase = Math.floor((usable - firstWidth) / Math.max(1, columns - 1));
   const widths: number[] = [firstWidth, ...Array<number>(Math.max(0, columns - 2)).fill(otherBase)];
   if (columns > 1) {
     widths.push(usable - widths.reduce((sum, w) => sum + w, 0));
   }
+
+  const headerHalfPt = scaleHalfPt(20, 14, 34);
+  const markWithFormulaHalfPt = scaleHalfPt(20, 14, 34);
+  const formulaHalfPt = scaleHalfPt(14, 10, 24);
+  const markOnlyHalfPt = scaleHalfPt(24, 16, 38);
+  const titleHalfPt = scaleHalfPt(26, 18, 42);
+  const legendHalfPt = scaleHalfPt(19, 14, 30);
+  const activityTitleHalfPt = scaleHalfPt(20, 14, 32);
+  const activityMetalHalfPt = scaleHalfPt(20, 14, 32);
+  const activityDirHalfPt = scaleHalfPt(18, 12, 28);
+  const density = input.densityMode ?? 'standard';
+  const densityRowMul = density === 'compact' ? 0.72 : density === 'large' ? 1.16 : 1;
+  const rowHeightFactor = Math.max(0.85, Math.min(1.45, fontScale));
+  const dataRowHeightFactor = rowHeightFactor * densityRowMul;
+  const dataCellMarginY = density === 'compact' ? 5 : density === 'large' ? 16 : 12;
+  const rowHeaderMarginY = density === 'compact' ? 6 : density === 'large' ? 18 : 14;
 
   const tableRows: string[] = [];
   tableRows.push(
@@ -427,14 +456,14 @@ export function buildDocxBytes(input: ExportSheetInput): Uint8Array {
           width: usable,
           span: columns,
           font,
-          size: 21,
+          size: titleHalfPt,
           color: ink,
           border,
           borderMode: 'outer-top',
-          margins: { top: 48, bottom: 48, left: 60, right: 60 },
+          margins: { top: 52, bottom: 52, left: 60, right: 60 },
         }),
       ],
-      330,
+      Math.round(360 * rowHeightFactor),
     ),
   );
 
@@ -443,7 +472,7 @@ export function buildDocxBytes(input: ExportSheetInput): Uint8Array {
       fill: headerCellFill,
       width: widths[0],
       font,
-      size: 16,
+      size: headerHalfPt,
       color: ink,
       border,
       margins: { top: 24, bottom: 24, left: 72, right: 40 },
@@ -459,14 +488,14 @@ export function buildDocxBytes(input: ExportSheetInput): Uint8Array {
         margins: { top: 24, bottom: 24, left: 16, right: 16 },
         customRuns: wordTokensRuns(tokens.parts, tokens.chargeSup, {
           bold: true,
-          size: 16,
+          size: headerHalfPt,
           font,
           color: ink,
         }),
       }),
     );
   });
-  tableRows.push(docxRow(headerCells, 280));
+  tableRows.push(docxRow(headerCells, Math.round(310 * rowHeightFactor)));
 
   for (const row of input.rows) {
     const anionTokens = getAnionDisplayTokens(row.anion);
@@ -476,10 +505,10 @@ export function buildDocxBytes(input: ExportSheetInput): Uint8Array {
         width: widths[0],
         align: 'left',
         border,
-        margins: { top: 14, bottom: 14, left: 84, right: 40 },
+        margins: { top: rowHeaderMarginY, bottom: rowHeaderMarginY, left: 84, right: 40 },
         customRuns: wordTokensRuns(anionTokens.parts, anionTokens.chargeSup, {
           bold: true,
-          size: 16,
+          size: headerHalfPt,
           font,
           color: ink,
         }),
@@ -489,29 +518,30 @@ export function buildDocxBytes(input: ExportSheetInput): Uint8Array {
     row.cells.forEach((cell, idx) => {
       const isWater = cell.solubility.status === 'W';
       const showSec = input.showFormulas && !isWater && cell.formula.isValid;
-      const cellInk = isWater ? ink : wordHex(cell.textColor, ink);
+      const cellInk = isWater || isContrast ? ink : wordHex(cell.textColor, ink);
+      const cellFill = isWater || isContrast ? paper : wordHex(cell.bgColor, paper);
       const customRuns = isWater
         ? ''
         : showSec
-          ? `${wordRun(cell.solubility.mark, { bold: true, size: 14, font, color: cellInk })}<w:br/>${wordTokensRuns(
+          ? `${wordRun(cell.solubility.mark, { bold: true, size: markWithFormulaHalfPt, font, color: cellInk })}<w:br/>${wordTokensRuns(
               cell.formula.tokens,
               null,
-              { bold: false, size: 10, font, color: cellInk },
+              { bold: false, size: formulaHalfPt, font, color: cellInk },
             )}`
-          : wordRun(cell.solubility.mark, { bold: false, size: 17, font, color: cellInk });
+          : wordRun(cell.solubility.mark, { bold: true, size: markOnlyHalfPt, font, color: cellInk });
 
       cells.push(
         wordCell('', {
-          fill: isWater ? paper : wordHex(cell.bgColor, paper),
+          fill: cellFill,
           width: widths[idx + 1] ?? otherBase,
           border,
-          margins: { top: 12, bottom: 12, left: 14, right: 14 },
+          margins: { top: dataCellMarginY, bottom: dataCellMarginY, left: 14, right: 14 },
           customRuns,
-          lineRule: showSec ? 190 : 205,
+          lineRule: showSec ? 195 : 210,
         }),
       );
     });
-    tableRows.push(docxRow(cells, input.showFormulas ? 290 : 225));
+    tableRows.push(docxRow(cells, Math.round((input.showFormulas ? 320 : 250) * dataRowHeightFactor)));
   }
 
   if (input.cations.length > 0) {
@@ -525,11 +555,11 @@ export function buildDocxBytes(input: ExportSheetInput): Uint8Array {
     const legendParagraphs = legendLines
       .map(([leftText, rightText]) => {
         const rightXml = rightText
-          ? `<w:r><w:tab/></w:r>${wordRun(rightText, { size: 15, font, color: ink })}`
+          ? `<w:r><w:tab/></w:r>${wordRun(rightText, { size: legendHalfPt, font, color: ink })}`
           : '';
-        return `<w:p><w:pPr><w:tabs><w:tab w:val="left" w:pos="${tabPos}"/></w:tabs><w:spacing w:before="12" w:after="12" w:line="215" w:lineRule="auto"/></w:pPr>${wordRun(
+        return `<w:p><w:pPr><w:tabs><w:tab w:val="left" w:pos="${tabPos}"/></w:tabs><w:spacing w:before="12" w:after="12" w:line="220" w:lineRule="auto"/></w:pPr>${wordRun(
           leftText,
-          { size: 15, font, color: ink },
+          { size: legendHalfPt, font, color: ink },
         )}${rightXml}</w:p>`;
       })
       .join('');
@@ -543,22 +573,22 @@ export function buildDocxBytes(input: ExportSheetInput): Uint8Array {
             span: columns,
             border,
             borderMode: 'outer-bottom',
-            margins: { top: 56, bottom: 56, left: 110, right: 90 },
+            margins: { top: 60, bottom: 60, left: 110, right: 90 },
             customParagraphs: legendParagraphs,
           }),
         ],
-        520,
+        Math.round(560 * rowHeightFactor),
       ),
     );
   }
 
   const gridCols = widths.map((w) => `<w:gridCol w:w="${w}"/>`).join('');
-  const tableXml = `<w:tbl><w:tblPr><w:tblW w:w="${usable}" w:type="dxa"/><w:tblInd w:w="0" w:type="dxa"/><w:tblLayout w:type="fixed"/><w:tblBorders><w:top w:val="single" w:sz="12" w:color="${border}"/><w:left w:val="single" w:sz="12" w:color="${border}"/><w:bottom w:val="single" w:sz="12" w:color="${border}"/><w:right w:val="single" w:sz="12" w:color="${border}"/><w:insideH w:val="single" w:sz="4" w:color="${border}"/><w:insideV w:val="single" w:sz="4" w:color="${border}"/></w:tblBorders><w:tblCellMar><w:top w:w="14" w:type="dxa"/><w:left w:w="18" w:type="dxa"/><w:bottom w:w="14" w:type="dxa"/><w:right w:w="18" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblGrid>${gridCols}</w:tblGrid>${tableRows.join('')}</w:tbl>`;
+  const tableXml = `<w:tbl><w:tblPr><w:tblW w:w="${usable}" w:type="dxa"/><w:tblInd w:w="0" w:type="dxa"/><w:tblLayout w:type="fixed"/><w:tblBorders><w:top w:val="single" w:sz="${outerBorderSz}" w:color="${border}"/><w:left w:val="single" w:sz="${outerBorderSz}" w:color="${border}"/><w:bottom w:val="single" w:sz="${outerBorderSz}" w:color="${border}"/><w:right w:val="single" w:sz="${outerBorderSz}" w:color="${border}"/><w:insideH w:val="single" w:sz="4" w:color="${border}"/><w:insideV w:val="single" w:sz="4" w:color="${border}"/></w:tblBorders><w:tblCellMar><w:top w:w="14" w:type="dxa"/><w:left w:w="18" w:type="dxa"/><w:bottom w:w="14" w:type="dxa"/><w:right w:w="18" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblGrid>${gridCols}</w:tblGrid>${tableRows.join('')}</w:tbl>`;
 
   let activityXml = '';
   if (input.showActivitySeries && input.activitySeries.length > 0) {
     const metalCount = input.activitySeries.length;
-    const stripRatio = input.showActivityIntervals && input.activityLanes.length > 0 ? 0.86 : 0.72;
+    const stripRatio = input.showActivityIntervals && input.activityLanes.length > 0 ? 0.86 : 0.78;
     const stripWidth = Math.round(usable * stripRatio);
     const metalBaseW = Math.floor(stripWidth / metalCount);
     const metalWidths = input.activitySeries.map((_, idx) =>
@@ -577,13 +607,13 @@ export function buildDocxBytes(input: ExportSheetInput): Uint8Array {
             span: metalCount,
             align: 'center',
             font,
-            size: 15,
+            size: activityTitleHalfPt,
             color: ink,
             borderMode: 'none',
             margins: { top: 0, bottom: 16, left: 0, right: 0 },
           }),
         ],
-        200,
+        Math.round(220 * rowHeightFactor),
       ),
     );
 
@@ -594,15 +624,15 @@ export function buildDocxBytes(input: ExportSheetInput): Uint8Array {
         width: metalWidths[idx],
         align: 'center',
         font,
-        size: 15,
+        size: activityMetalHalfPt,
         color: ink,
         borderMode: 'none',
         margins: { top: 8, bottom: 0, left: 1, right: 1 },
       }),
     );
-    activityRows.push(docxRow(metalCells, 195));
+    activityRows.push(docxRow(metalCells, Math.round(215 * rowHeightFactor)));
 
-    const arrowPara = `<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="90" w:lineRule="auto"/><w:pBdr><w:bottom w:val="single" w:sz="8" w:space="0" w:color="${ink}"/></w:pBdr><w:tabs><w:tab w:val="right" w:pos="${stripWidth}"/></w:tabs></w:pPr><w:r><w:tab/></w:r><w:r><w:rPr><w:position w:val="-6"/><w:color w:val="${ink}"/><w:sz w:val="12"/><w:szCs w:val="12"/></w:rPr><w:t>▶</w:t></w:r></w:p>`;
+    const arrowPara = `<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="90" w:lineRule="auto"/><w:pBdr><w:bottom w:val="single" w:sz="10" w:space="0" w:color="${ink}"/></w:pBdr><w:tabs><w:tab w:val="right" w:pos="${stripWidth}"/></w:tabs></w:pPr><w:r><w:tab/></w:r><w:r><w:rPr><w:position w:val="-6"/><w:color w:val="${ink}"/><w:sz w:val="12"/><w:szCs w:val="12"/></w:rPr><w:t>▶</w:t></w:r></w:p>`;
     const arrowCell = `<w:tc><w:tcPr><w:tcW w:w="${stripWidth}" w:type="dxa"/><w:gridSpan w:val="${metalCount}"/><w:shd w:val="clear" w:color="auto" w:fill="${paper}"/><w:tcBorders><w:top w:val="none"/><w:left w:val="none"/><w:bottom w:val="none"/><w:right w:val="none"/></w:tcBorders><w:tcMar><w:top w:w="0" w:type="dxa"/><w:bottom w:w="0" w:type="dxa"/><w:left w:w="0" w:type="dxa"/><w:right w:w="0" w:type="dxa"/></w:tcMar></w:tcPr>${arrowPara}</w:tc>`;
     activityRows.push(docxRow([arrowCell], 95));
 
@@ -616,13 +646,13 @@ export function buildDocxBytes(input: ExportSheetInput): Uint8Array {
             span: metalCount,
             align: 'center',
             font,
-            size: 14,
+            size: activityDirHalfPt,
             color: ink,
             borderMode: 'none',
             margins: { top: 14, bottom: 16, left: 0, right: 0 },
           }),
         ],
-        155,
+        Math.round(175 * rowHeightFactor),
       ),
     );
 
@@ -703,6 +733,12 @@ export function buildDocxBytes(input: ExportSheetInput): Uint8Array {
     const colW3 = usable - colW0 - colW1 - colW2;
     const trivialGrid = [colW0, colW1, colW2, colW3].map((w) => `<w:gridCol w:w="${w}"/>`).join('');
 
+    const trivTitleSz = scaleHalfPt(23, 16, 38);
+    const trivHeadSz = scaleHalfPt(19, 13, 32);
+    const trivFormulaSz = scaleHalfPt(19, 13, 32);
+    const trivIonsSz = scaleHalfPt(17, 12, 28);
+    const trivNameSz = scaleHalfPt(18, 12, 30);
+
     const trivialRows: string[] = [];
     trivialRows.push(
       docxRow(
@@ -713,47 +749,47 @@ export function buildDocxBytes(input: ExportSheetInput): Uint8Array {
             width: usable,
             span: 4,
             font,
-            size: 20,
+            size: trivTitleSz,
             color: ink,
             border,
             borderMode: 'outer-top',
             margins: { top: 48, bottom: 48, left: 60, right: 60 },
           }),
         ],
-        320,
+        Math.round(330 * rowHeightFactor),
       ),
     );
     trivialRows.push(
       docxRow(
         [
-          wordCell('Формула', { fill: headerCellFill, bold: true, width: colW0, font, size: 16, color: ink, border }),
-          wordCell('Ионы (катион / анион)', { fill: headerCellFill, bold: true, width: colW1, align: 'left', font, size: 16, color: ink, border, margins: { left: 60, right: 60 } }),
-          wordCell('Тривиальное название', { fill: headerCellFill, bold: true, width: colW2, align: 'left', font, size: 16, color: ink, border, margins: { left: 60, right: 60 } }),
-          wordCell('Статус', { fill: headerCellFill, bold: true, width: colW3, font, size: 16, color: ink, border }),
+          wordCell('Формула', { fill: headerCellFill, bold: true, width: colW0, font, size: trivHeadSz, color: ink, border }),
+          wordCell('Ионы (катион / анион)', { fill: headerCellFill, bold: true, width: colW1, align: 'left', font, size: trivHeadSz, color: ink, border, margins: { left: 60, right: 60 } }),
+          wordCell('Тривиальное название', { fill: headerCellFill, bold: true, width: colW2, align: 'left', font, size: trivHeadSz, color: ink, border, margins: { left: 60, right: 60 } }),
+          wordCell('Статус', { fill: headerCellFill, bold: true, width: colW3, font, size: trivHeadSz, color: ink, border }),
         ],
-        260,
+        Math.round(280 * rowHeightFactor),
       ),
     );
     trivialEntries.forEach((entry, idx) => {
-      const rowFill = idx % 2 === 1 ? wordHex(theme.panel, paper) : paper;
+      const rowFill = isContrast ? paper : idx % 2 === 1 ? wordHex(theme.panel, paper) : paper;
       const formulaRuns =
         entry.formulaTokens.length > 0
-          ? wordTokensRuns(entry.formulaTokens, null, { bold: true, size: 16, font, color: ink })
-          : wordRun(entry.formulaText, { bold: true, size: 16, font, color: ink });
+          ? wordTokensRuns(entry.formulaTokens, null, { bold: true, size: trivFormulaSz, font, color: ink })
+          : wordRun(entry.formulaText, { bold: true, size: trivFormulaSz, font, color: ink });
       const trivialText = entry.isCustom ? `${entry.trivialName} (польз.)` : entry.trivialName;
       trivialRows.push(
         docxRow(
           [
-            wordCell('', { fill: rowFill, width: colW0, font, size: 16, color: ink, border, customRuns: formulaRuns, margins: { top: 20, bottom: 20, left: 30, right: 30 } }),
-            wordCell(`${entry.cationLabel} · ${entry.anionLabel}`, { fill: rowFill, width: colW1, align: 'left', font, size: 14, color: ink, border, margins: { top: 20, bottom: 20, left: 60, right: 60 } }),
-            wordCell(trivialText, { fill: rowFill, bold: true, width: colW2, align: 'left', font, size: 15, color: ink, border, margins: { top: 20, bottom: 20, left: 60, right: 60 } }),
-            wordCell(entry.statusMark, { fill: rowFill, bold: true, width: colW3, font, size: 16, color: ink, border }),
+            wordCell('', { fill: rowFill, width: colW0, font, size: trivFormulaSz, color: ink, border, customRuns: formulaRuns, margins: { top: 20, bottom: 20, left: 30, right: 30 } }),
+            wordCell(`${entry.cationLabel}; ${entry.anionLabel}`, { fill: rowFill, width: colW1, align: 'left', font, size: trivIonsSz, color: ink, border, margins: { top: 20, bottom: 20, left: 60, right: 60 } }),
+            wordCell(trivialText, { fill: rowFill, bold: true, width: colW2, align: 'left', font, size: trivNameSz, color: ink, border, margins: { top: 20, bottom: 20, left: 60, right: 60 } }),
+            wordCell(entry.statusMark, { fill: rowFill, bold: true, width: colW3, font, size: trivFormulaSz, color: ink, border }),
           ],
-          240,
+          Math.round(255 * rowHeightFactor),
         ),
       );
     });
-    trivialXml = `<w:p><w:r><w:br w:type="page"/></w:r></w:p><w:tbl><w:tblPr><w:tblW w:w="${usable}" w:type="dxa"/><w:tblInd w:w="0" w:type="dxa"/><w:tblLayout w:type="fixed"/><w:tblBorders><w:top w:val="single" w:sz="12" w:color="${border}"/><w:left w:val="single" w:sz="12" w:color="${border}"/><w:bottom w:val="single" w:sz="12" w:color="${border}"/><w:right w:val="single" w:sz="12" w:color="${border}"/><w:insideH w:val="single" w:sz="4" w:color="${border}"/><w:insideV w:val="single" w:sz="4" w:color="${border}"/></w:tblBorders></w:tblPr><w:tblGrid>${trivialGrid}</w:tblGrid>${trivialRows.join('')}</w:tbl>`;
+    trivialXml = `<w:p><w:r><w:br w:type="page"/></w:r></w:p><w:tbl><w:tblPr><w:tblW w:w="${usable}" w:type="dxa"/><w:tblInd w:w="0" w:type="dxa"/><w:tblLayout w:type="fixed"/><w:tblBorders><w:top w:val="single" w:sz="${outerBorderSz}" w:color="${border}"/><w:left w:val="single" w:sz="${outerBorderSz}" w:color="${border}"/><w:bottom w:val="single" w:sz="${outerBorderSz}" w:color="${border}"/><w:right w:val="single" w:sz="${outerBorderSz}" w:color="${border}"/><w:insideH w:val="single" w:sz="4" w:color="${border}"/><w:insideV w:val="single" w:sz="4" w:color="${border}"/></w:tblBorders></w:tblPr><w:tblGrid>${trivialGrid}</w:tblGrid>${trivialRows.join('')}</w:tbl>`;
   }
 
   const sectPr = `<w:sectPr><w:pgSz w:w="${pageWidthTwips}" w:h="${pageHeightTwips}" w:orient="${orientation}"/><w:pgMar w:top="260" w:right="340" w:bottom="260" w:left="340" w:header="100" w:footer="100" w:gutter="0"/></w:sectPr>`;
@@ -893,6 +929,7 @@ export function renderSheetCanvas(input: ExportSheetInput): HTMLCanvasElement {
   const width = Math.round((wMm * dpi) / 25.4);
   const height = Math.round((hMm * dpi) / 25.4);
   const scale = dpi / 96;
+  const ptScale = dpi / 72;
 
   const canvas = document.createElement('canvas');
   canvas.width = width;
@@ -903,11 +940,14 @@ export function renderSheetCanvas(input: ExportSheetInput): HTMLCanvasElement {
   }
 
   const theme = input.theme ?? getThemeDefinition('ege');
+  const isContrast = theme.id === 'contrast';
   const paper = theme.paper;
-  const headerCellFill = theme.id === 'ege' ? paper : theme.headerBg;
+  const headerCellFill = theme.id === 'ege' || isContrast ? paper : theme.headerBg;
   const ink = theme.ink;
   const line = theme.lineStrong;
   const font = input.fontCss ?? getFontOption('Times New Roman').css;
+  const fontScale = normalizeTableFontSize(input.tableFontSize) / DEFAULT_TABLE_FONT_SIZE;
+  const boxScale = Math.max(0.94, Math.min(1.24, fontScale));
 
   ctx.fillStyle = paper;
   ctx.fillRect(0, 0, width, height);
@@ -918,33 +958,46 @@ export function renderSheetCanvas(input: ExportSheetInput): HTMLCanvasElement {
   const tableW = width - 2 * marginX;
   const nCols = Math.max(1, input.cations.length);
   const nRows = Math.max(1, input.rows.length);
-  const firstW = Math.max(38 * scale, Math.min(64 * scale, tableW * (input.orientation === 'portrait' ? 0.105 : 0.068)));
+  const firstRatio = (input.orientation === 'portrait' ? 0.115 : 0.075) * Math.max(0.95, Math.min(1.24, fontScale));
+  const firstW = Math.max(42 * scale, Math.min(88 * scale, tableW * firstRatio));
   const colW = (tableW - firstW) / nCols;
 
-  const compactFactor = input.orientation === 'portrait' || input.paperSize === 'A5' ? 0.84 : 1;
-  const titleH = 19 * compactFactor * scale;
-  const headH = 17 * compactFactor * scale;
-  const legendH = 37 * compactFactor * scale;
+  const density = input.densityMode ?? 'standard';
+  const compactFactor = input.orientation === 'portrait' || input.paperSize === 'A5' ? 0.86 : 1;
+  const densityHeaderMul = density === 'compact' ? 0.86 : density === 'large' ? 1.1 : 1;
+  const titleH = 22 * compactFactor * densityHeaderMul * boxScale * scale;
+  const headH = 21 * compactFactor * densityHeaderMul * boxScale * scale;
+  const legendH = 44 * compactFactor * boxScale * scale;
 
   const laneBarHeights =
     input.showActivitySeries && input.showActivityIntervals
       ? input.activityLanes.map((lane) => {
           const maxFont = Math.max(...lane.spans.map((s) => s.fontSize), DEFAULT_ACTIVITY_LABEL_FONT_SIZE);
-          return Math.max(11, Math.round((maxFont / DEFAULT_ACTIVITY_LABEL_FONT_SIZE) * 11.5) + 2) * compactFactor * scale;
+          return Math.max(12, Math.round((maxFont / DEFAULT_ACTIVITY_LABEL_FONT_SIZE) * 12) + 2) * compactFactor * scale;
         })
       : [];
   const intervalsTotalH = laneBarHeights.reduce((sum, h) => sum + h + 2.5 * compactFactor * scale, 0);
   const activityH =
     input.showActivitySeries && input.activitySeries.length > 0
-      ? 45 * compactFactor * scale + intervalsTotalH
+      ? 54 * compactFactor * boxScale * scale + intervalsTotalH
       : 0;
   const gapAfterTable = input.showActivitySeries && input.activitySeries.length > 0 ? 8 * compactFactor * scale : 0;
 
+  const rowFloor = (density === 'compact' ? 5.2 : 6.2) * Math.max(0.9, Math.min(1.2, fontScale)) * scale;
+  const baseRowCeil =
+    density === 'compact'
+      ? input.showFormulas
+        ? 16
+        : 13
+      : density === 'large'
+        ? 34
+        : 28;
+  const rowCeil = baseRowCeil * Math.max(1, fontScale) * scale;
   const availableH = Math.max(
-    nRows * 5.5 * scale,
+    nRows * rowFloor,
     height - 2 * marginY - titleH - headH - legendH - activityH - gapAfterTable,
   );
-  const rowH = Math.max(5.5 * scale, Math.min(22 * scale, availableH / nRows));
+  const rowH = Math.max(rowFloor, Math.min(rowCeil, availableH / nRows));
   const tableH = titleH + headH + nRows * rowH + legendH;
 
   const drawText = (
@@ -960,7 +1013,7 @@ export function renderSheetCanvas(input: ExportSheetInput): HTMLCanvasElement {
       readonly family?: string;
     } = {},
   ): void => {
-    ctx.font = `${opts.bold ? '700' : '400'} ${sizePt * scale}px ${opts.family ?? font}`;
+    ctx.font = `${opts.bold ? '700' : '400'} ${sizePt * ptScale}px ${opts.family ?? font}`;
     ctx.fillStyle = opts.color ?? ink;
     ctx.textAlign = opts.align ?? 'center';
     ctx.textBaseline = 'middle';
@@ -984,7 +1037,7 @@ export function renderSheetCanvas(input: ExportSheetInput): HTMLCanvasElement {
       readonly maxWidth?: number;
     } = {},
   ): void => {
-    const basePx = sizePt * scale;
+    const basePx = sizePt * ptScale;
     const scriptPx = basePx * 0.68;
     const weight = opts.bold ? '700' : '400';
     const pieces: { readonly text: string; readonly px: number; readonly dy: number }[] = [];
@@ -1012,7 +1065,7 @@ export function renderSheetCanvas(input: ExportSheetInput): HTMLCanvasElement {
 
     const fitScale =
       opts.maxWidth !== undefined && totalW > opts.maxWidth && totalW > 0
-        ? Math.max(0.55, opts.maxWidth / totalW)
+        ? Math.max(0.5, opts.maxWidth / totalW)
         : 1;
 
     let cursorX = opts.align === 'left' ? x : x - (totalW * fitScale) / 2;
@@ -1030,10 +1083,16 @@ export function renderSheetCanvas(input: ExportSheetInput): HTMLCanvasElement {
   let y = marginY;
   ctx.fillStyle = paper;
   ctx.fillRect(x0, y, tableW, titleH);
-  drawText('РАСТВОРИМОСТЬ КИСЛОТ, СОЛЕЙ И ОСНОВАНИЙ В ВОДЕ', x0 + tableW / 2, y + titleH / 2, 11.5 * compactFactor, {
-    bold: true,
-    maxWidth: tableW - 14 * scale,
-  });
+  drawText(
+    'РАСТВОРИМОСТЬ КИСЛОТ, СОЛЕЙ И ОСНОВАНИЙ В ВОДЕ',
+    x0 + tableW / 2,
+    y + titleH / 2,
+    12.5 * compactFactor * Math.min(1.26, fontScale),
+    {
+      bold: true,
+      maxWidth: tableW - 14 * scale,
+    },
+  );
   y += titleH;
 
   ctx.fillStyle = headerCellFill;
@@ -1041,7 +1100,7 @@ export function renderSheetCanvas(input: ExportSheetInput): HTMLCanvasElement {
   input.cations.forEach((cation, ci) => {
     const tokens = getCationDisplayTokens(cation);
     const cx = x0 + firstW + (ci + 0.5) * colW;
-    drawTokensText(tokens.parts, tokens.chargeSup, cx, y + headH / 2, 8.8 * compactFactor, {
+    drawTokensText(tokens.parts, tokens.chargeSup, cx, y + headH / 2, 9.5 * compactFactor * fontScale, {
       bold: true,
       align: 'center',
       maxWidth: colW - 3 * scale,
@@ -1053,36 +1112,52 @@ export function renderSheetCanvas(input: ExportSheetInput): HTMLCanvasElement {
     const anionTokens = getAnionDisplayTokens(row.anion);
     ctx.fillStyle = headerCellFill;
     ctx.fillRect(x0, y, firstW, rowH);
-    drawTokensText(anionTokens.parts, anionTokens.chargeSup, x0 + 6 * scale, y + rowH / 2, 8.4 * compactFactor, {
-      bold: true,
-      align: 'left',
-      maxWidth: firstW - 9 * scale,
-    });
+    drawTokensText(
+      anionTokens.parts,
+      anionTokens.chargeSup,
+      x0 + 6 * scale,
+      y + rowH / 2,
+      9.2 * compactFactor * fontScale,
+      {
+        bold: true,
+        align: 'left',
+        maxWidth: firstW - 9 * scale,
+      },
+    );
 
     row.cells.forEach((cell, ci) => {
       const cx = x0 + firstW + ci * colW;
       const isWater = cell.solubility.status === 'W';
-      ctx.fillStyle = isWater ? paper : cell.bgColor;
+      ctx.fillStyle = isWater || isContrast ? paper : cell.bgColor;
       ctx.fillRect(cx, y, colW, rowH);
 
       if (!isWater) {
         const showFormula = input.showFormulas && cell.formula.isValid;
-        const markY = showFormula ? y + rowH * 0.37 : y + rowH * 0.52;
+        const markY = showFormula ? y + rowH * 0.35 : y + rowH * 0.52;
+        const rowPt = rowH / ptScale;
         const markPt = showFormula
-          ? Math.min(8.2, Math.max(5.5, (rowH / scale) * 0.44))
-          : Math.min(9.2, Math.max(6.2, (rowH / scale) * 0.54));
+          ? Math.min(12.2 * fontScale, Math.max(5.8, rowPt * 0.52 * Math.min(1.28, Math.max(0.88, fontScale))))
+          : Math.min(14.5 * fontScale, Math.max(6.8, rowPt * 0.68 * Math.min(1.28, Math.max(0.88, fontScale))));
+        const cellInk = isContrast ? ink : cell.textColor;
         drawText(cell.solubility.mark, cx + colW / 2, markY, markPt, {
-          bold: showFormula,
-          color: cell.textColor,
+          bold: showFormula || isContrast,
+          color: cellInk,
           maxWidth: colW - 3 * scale,
         });
         if (showFormula) {
-          drawTokensText(cell.formula.tokens, null, cx + colW / 2, y + rowH * 0.76, Math.min(5.4, markPt * 0.66), {
-            bold: false,
-            color: cell.textColor,
-            align: 'center',
-            maxWidth: colW - 4 * scale,
-          });
+          drawTokensText(
+            cell.formula.tokens,
+            null,
+            cx + colW / 2,
+            y + rowH * 0.77,
+            Math.min(7.8 * fontScale, markPt * 0.64),
+            {
+              bold: false,
+              color: cellInk,
+              align: 'center',
+              maxWidth: colW - 4 * scale,
+            },
+          );
         }
       }
     });
@@ -1099,11 +1174,12 @@ export function renderSheetCanvas(input: ExportSheetInput): HTMLCanvasElement {
     ['«Н» – не растворяется (меньше 0,01 г на 1000 г воды);', '«–» – в водной среде разлагается'],
     ['«?» – нет достоверных сведений о существовании соединений', ''],
   ];
+  const legendPt = 8.4 * compactFactor * Math.min(1.22, fontScale);
   legendLines.forEach(([leftTxt, rightTxt], i) => {
-    const yy = y + (8.2 + i * 10.3) * compactFactor * scale;
-    drawText(leftTxt, legendLeft, yy, 7.6 * compactFactor, { align: 'left', maxWidth: tableW * 0.42 });
+    const yy = y + (legendH * (0.23 + i * 0.275));
+    drawText(leftTxt, legendLeft, yy, legendPt, { align: 'left', maxWidth: tableW * 0.42 });
     if (rightTxt) {
-      drawText(rightTxt, legendRight, yy, 7.6 * compactFactor, { align: 'left', maxWidth: tableW * 0.53 });
+      drawText(rightTxt, legendRight, yy, legendPt, { align: 'left', maxWidth: tableW * 0.53 });
     }
   });
 
@@ -1113,7 +1189,7 @@ export function renderSheetCanvas(input: ExportSheetInput): HTMLCanvasElement {
   const matrixBottom = marginY + titleH + headH + nRows * rowH;
 
   ctx.strokeStyle = line;
-  ctx.lineWidth = 0.5 * scale;
+  ctx.lineWidth = (isContrast ? 0.65 : 0.5) * scale;
   ctx.beginPath();
   for (let i = 0; i < nCols; i += 1) {
     const xx = x0 + firstW + i * colW;
@@ -1130,7 +1206,7 @@ export function renderSheetCanvas(input: ExportSheetInput): HTMLCanvasElement {
   ctx.stroke();
 
   // Crisp medium separators below title & above legend
-  ctx.lineWidth = 0.95 * scale;
+  ctx.lineWidth = (isContrast ? 1.15 : 0.95) * scale;
   ctx.beginPath();
   ctx.moveTo(x0, matrixTop);
   ctx.lineTo(x0 + tableW, matrixTop);
@@ -1139,34 +1215,35 @@ export function renderSheetCanvas(input: ExportSheetInput): HTMLCanvasElement {
   ctx.stroke();
 
   // Bold outer border frame enclosing Title + Matrix + Legend
-  ctx.lineWidth = 1.2 * scale;
+  ctx.lineWidth = (isContrast ? 1.75 : 1.2) * scale;
   ctx.strokeRect(x0, marginY, tableW, tableH);
 
   if (input.showActivitySeries && input.activitySeries.length > 0) {
     const hasLanes = input.showActivityIntervals && input.activityLanes.length > 0;
-    const stripW = tableW * (hasLanes ? 0.86 : 0.72);
+    const stripW = tableW * (hasLanes ? 0.88 : 0.78);
     const stripX0 = x0 + (tableW - stripW) / 2;
 
-    let ay = tableBottom + 10 * compactFactor * scale;
+    let ay = tableBottom + 10.5 * compactFactor * boxScale * scale;
     drawText(
       'РЯД АКТИВНОСТИ МЕТАЛЛОВ / ЭЛЕКТРОХИМИЧЕСКИЙ РЯД НАПРЯЖЕНИЙ',
       width / 2,
       ay,
-      8.2 * compactFactor,
+      9 * compactFactor * Math.min(1.22, fontScale),
       {
         bold: true,
         maxWidth: tableW - 14 * scale,
       },
     );
-    ay += 8.5 * compactFactor * scale;
+    ay += 10 * compactFactor * boxScale * scale;
 
     const totalMetals = input.activitySeries.length;
     const metalW = stripW / totalMetals;
-    const stripH = 11.5 * compactFactor * scale;
+    const stripH = 13 * compactFactor * boxScale * scale;
 
     input.activitySeries.forEach((metal, idx) => {
       const mx = stripX0 + idx * metalW;
-      drawText(metal.symbol, mx + metalW / 2, ay + stripH / 2, (metal.isHydrogen ? 8.5 : 8.0) * compactFactor, {
+      const metalPt = (metal.isHydrogen ? 9.5 : 9) * compactFactor * Math.min(1.24, fontScale);
+      drawText(metal.symbol, mx + metalW / 2, ay + stripH / 2, metalPt, {
         bold: Boolean(metal.isHydrogen),
         color: ink,
         maxWidth: metalW - 1.5 * scale,
@@ -1178,7 +1255,7 @@ export function renderSheetCanvas(input: ExportSheetInput): HTMLCanvasElement {
     const arrowEndX = stripX0 + stripW;
     ctx.strokeStyle = ink;
     ctx.fillStyle = ink;
-    ctx.lineWidth = 0.85 * scale;
+    ctx.lineWidth = 0.95 * scale;
     ctx.beginPath();
     ctx.moveTo(arrowStartX, arrowY);
     ctx.lineTo(arrowEndX - 4 * scale, arrowY);
@@ -1186,16 +1263,22 @@ export function renderSheetCanvas(input: ExportSheetInput): HTMLCanvasElement {
 
     ctx.beginPath();
     ctx.moveTo(arrowEndX, arrowY);
-    ctx.lineTo(arrowEndX - 5 * scale, arrowY - 2.1 * scale);
-    ctx.lineTo(arrowEndX - 5 * scale, arrowY + 2.1 * scale);
+    ctx.lineTo(arrowEndX - 5 * scale, arrowY - 2.2 * scale);
+    ctx.lineTo(arrowEndX - 5 * scale, arrowY + 2.2 * scale);
     ctx.closePath();
     ctx.fill();
 
-    ay = arrowY + 7 * compactFactor * scale;
-    drawText('активность металлов уменьшается', width / 2, ay, 7.1 * compactFactor, {
-      color: ink,
-    });
-    ay += 6.5 * compactFactor * scale;
+    ay = arrowY + 8 * compactFactor * boxScale * scale;
+    drawText(
+      'активность металлов уменьшается',
+      width / 2,
+      ay,
+      7.8 * compactFactor * Math.min(1.18, fontScale),
+      {
+        color: ink,
+      },
+    );
+    ay += 7.5 * compactFactor * scale;
 
     if (hasLanes) {
       input.activityLanes.forEach((lane, laneIdx) => {
@@ -1204,7 +1287,7 @@ export function renderSheetCanvas(input: ExportSheetInput): HTMLCanvasElement {
           const bx = stripX0 + ((span.startCol - 1) / totalMetals) * stripW;
           const bw = ((span.endCol - span.startCol) / totalMetals) * stripW;
           const spanPt =
-            Math.max(4, Math.min(11, (span.fontSize / DEFAULT_ACTIVITY_LABEL_FONT_SIZE) * 5.2)) * compactFactor;
+            Math.max(3.8, Math.min(9.5, (span.fontSize / DEFAULT_ACTIVITY_LABEL_FONT_SIZE) * 4.5)) * compactFactor;
           ctx.fillStyle = blendHex(span.color, paper, 0.16);
           ctx.fillRect(bx, ay, bw, barH);
           ctx.strokeStyle = span.color;
@@ -1236,22 +1319,26 @@ function renderTrivialReferenceCanvases(
   const width = Math.round((wMm * dpi) / 25.4);
   const height = Math.round((hMm * dpi) / 25.4);
   const scale = dpi / 96;
+  const ptScale = dpi / 72;
   const compactFactor = input.orientation === 'portrait' || input.paperSize === 'A5' ? 0.88 : 1;
 
   const theme = input.theme ?? getThemeDefinition('ege');
+  const isContrast = theme.id === 'contrast';
   const paper = theme.paper;
-  const headerCellFill = theme.id === 'ege' ? paper : theme.headerBg;
-  const altFill = theme.panel;
+  const headerCellFill = theme.id === 'ege' || isContrast ? paper : theme.headerBg;
+  const altFill = isContrast ? paper : theme.panel;
   const ink = theme.ink;
   const line = theme.lineStrong;
   const font = input.fontCss ?? getFontOption('Times New Roman').css;
+  const fontScale = normalizeTableFontSize(input.tableFontSize) / DEFAULT_TABLE_FONT_SIZE;
+  const textScale = Math.max(0.85, Math.min(1.26, fontScale));
 
   const marginX = Math.round((7 * dpi) / 25.4);
   const marginY = Math.round((6.5 * dpi) / 25.4);
   const tableW = width - 2 * marginX;
-  const titleH = 22 * compactFactor * scale;
-  const headH = 18 * compactFactor * scale;
-  const rowH = 16.5 * compactFactor * scale;
+  const titleH = 24 * compactFactor * textScale * scale;
+  const headH = 20 * compactFactor * textScale * scale;
+  const rowH = 20 * compactFactor * textScale * scale;
   const rowsPerPage = Math.max(8, Math.floor((height - 2 * marginY - titleH - headH) / rowH));
 
   const colW0 = tableW * 0.14;
@@ -1281,7 +1368,7 @@ function renderTrivialReferenceCanvases(
 
     ctx.fillStyle = paper;
     ctx.fillRect(x0, y, tableW, titleH);
-    ctx.font = `700 ${11 * compactFactor * scale}px ${font}`;
+    ctx.font = `700 ${11.5 * compactFactor * textScale * ptScale}px ${font}`;
     ctx.fillStyle = ink;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -1295,7 +1382,7 @@ function renderTrivialReferenceCanvases(
 
     ctx.fillStyle = headerCellFill;
     ctx.fillRect(x0, y, tableW, headH);
-    ctx.font = `700 ${8.5 * compactFactor * scale}px ${font}`;
+    ctx.font = `700 ${8.8 * compactFactor * textScale * ptScale}px ${font}`;
     ctx.fillStyle = ink;
     ctx.textAlign = 'center';
     ctx.fillText('Формула', x0 + colW0 / 2, y + headH / 2, colW0 - 6 * scale);
@@ -1312,24 +1399,24 @@ function renderTrivialReferenceCanvases(
 
       ctx.fillStyle = ink;
       ctx.textBaseline = 'middle';
-      ctx.font = `700 ${8.3 * compactFactor * scale}px ${font}`;
+      ctx.font = `700 ${8.6 * compactFactor * textScale * ptScale}px ${font}`;
       ctx.textAlign = 'center';
       ctx.fillText(entry.formulaText, x0 + colW0 / 2, y + rowH / 2, colW0 - 8 * scale);
 
-      ctx.font = `400 ${7.6 * compactFactor * scale}px ${font}`;
+      ctx.font = `400 ${7.9 * compactFactor * textScale * ptScale}px ${font}`;
       ctx.textAlign = 'left';
       ctx.fillText(
-        `${entry.cationLabel} · ${entry.anionLabel}`,
+        `${entry.cationLabel}; ${entry.anionLabel}`,
         x0 + colW0 + 7 * scale,
         y + rowH / 2,
         colW1 - 14 * scale,
       );
 
       const trivialLabel = entry.isCustom ? `${entry.trivialName} (польз.)` : entry.trivialName;
-      ctx.font = `700 ${8.1 * compactFactor * scale}px ${font}`;
+      ctx.font = `700 ${8.4 * compactFactor * textScale * ptScale}px ${font}`;
       ctx.fillText(trivialLabel, x0 + colW0 + colW1 + 7 * scale, y + rowH / 2, colW2 - 14 * scale);
 
-      ctx.font = `700 ${8.4 * compactFactor * scale}px ${font}`;
+      ctx.font = `700 ${8.6 * compactFactor * textScale * ptScale}px ${font}`;
       ctx.textAlign = 'center';
       ctx.fillText(entry.statusMark, x0 + colW0 + colW1 + colW2 + colW3 / 2, y + rowH / 2, colW3 - 6 * scale);
 
@@ -1339,7 +1426,7 @@ function renderTrivialReferenceCanvases(
     const tableBottom = y;
     const matrixTop = marginY + titleH;
     ctx.strokeStyle = line;
-    ctx.lineWidth = 0.55 * scale;
+    ctx.lineWidth = (isContrast ? 0.65 : 0.55) * scale;
     ctx.beginPath();
     [x0 + colW0, x0 + colW0 + colW1, x0 + colW0 + colW1 + colW2].forEach((vx) => {
       ctx.moveTo(vx, matrixTop);
@@ -1352,7 +1439,7 @@ function renderTrivialReferenceCanvases(
     }
     ctx.stroke();
 
-    ctx.lineWidth = 0.95 * scale;
+    ctx.lineWidth = (isContrast ? 1.15 : 0.95) * scale;
     ctx.beginPath();
     ctx.moveTo(x0, matrixTop);
     ctx.lineTo(x0 + tableW, matrixTop);
@@ -1360,7 +1447,7 @@ function renderTrivialReferenceCanvases(
     ctx.lineTo(x0 + tableW, matrixTop + headH);
     ctx.stroke();
 
-    ctx.lineWidth = 1.2 * scale;
+    ctx.lineWidth = (isContrast ? 1.75 : 1.2) * scale;
     ctx.strokeRect(x0, marginY, tableW, tableBottom - marginY);
     pages.push(canvas);
   }

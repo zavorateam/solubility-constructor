@@ -503,4 +503,110 @@ describe('Thresholds, Custom Ions & Dynamic Activity Lanes', () => {
     expect(hFormate.status).toBe('P');
     expect(hFormate.trivialName).toBe('муравьиная кислота');
   });
+
+  it('includes all extended sulfur, halogen, and phosphorus oxoanions, Fe6+, PH3, and scientific references', () => {
+    const requiredAnionIds = [
+      'S2', 'HS1', 'SO3', 'HSO3', 'SO4', 'HSO4', 'S2O3',
+      'S2O5', 'S2O7', 'S2O4', 'S2O6', 'S4O6', 'SO5', 'S2O8',
+      'F1', 'HF2', 'Cl1', 'ClO1', 'ClO2', 'ClO3', 'ClO4',
+      'Br1', 'BrO1', 'BrO2', 'BrO3', 'BrO4',
+      'I1', 'IO1', 'IO3', 'IO4', 'IO6',
+      'H2PO2', 'HPO3', 'H2PO3', 'PO4', 'HPO4', 'H2PO4',
+      'PO3_meta', 'P2O7', 'P3O10', 'P2O6',
+    ];
+    for (const id of requiredAnionIds) {
+      expect(getAnionById(id), `Missing anion ${id}`).not.toBeNull();
+    }
+
+    const fe6 = getCationById('Fe6')!;
+    expect(fe6).not.toBeNull();
+    expect(fe6.charge).toBe(6);
+
+    const k1 = getCationById('K1')!;
+    const na1 = getCationById('Na1')!;
+    const h1 = getCationById('H1')!;
+    const ga3 = getCationById('Ga3')!;
+    const in3 = getCationById('In3')!;
+    const mn2 = getCationById('Mn2')!;
+
+    expect(buildCompoundFormula(na1, getAnionById('S2O5')!).plainText).toBe('Na₂S₂O₅');
+    expect(buildCompoundFormula(k1, getAnionById('HF2')!).plainText).toBe('KHF₂');
+    expect(buildCompoundFormula(k1, getAnionById('BrO4')!).plainText).toBe('KBrO₄');
+    expect(buildCompoundFormula(k1, getAnionById('IO4')!).plainText).toBe('KIO₄');
+    expect(buildCompoundFormula(h1, getAnionById('IO6')!).plainText).toBe('H₅IO₆');
+    expect(buildCompoundFormula(na1, getAnionById('P2O7')!).plainText).toBe('Na₄P₂O₇');
+    expect(buildCompoundFormula(na1, getAnionById('P3O10')!).plainText).toBe('Na₅P₃O₁₀');
+    expect(buildCompoundFormula(na1, getAnionById('P2O6')!).plainText).toBe('Na₄P₂O₆');
+    expect(buildCompoundFormula(h1, getAnionById('H2PO2')!).plainText).toBe('H₃PO₂');
+    expect(buildCompoundFormula(h1, getAnionById('HPO3')!).plainText).toBe('H₃PO₃');
+
+    const gan = resolveSolubility(ga3, getAnionById('N3')!);
+    expect(gan.status).toBe('N');
+    expect(gan.systematicName).toBe('нитрид галлия');
+    expect(gan.referenceArticle).toContain('GaN');
+    expect(gan.referenceUrl).toContain('doi.org');
+
+    const inp = resolveSolubility(in3, getAnionById('P3')!);
+    expect(inp.status).toBe('N');
+    expect(inp.referenceArticle).toContain('Indium Phosphide');
+    expect(inp.referenceUrl).toContain('doi.org');
+
+    const ph3 = resolveSolubility(h1, getAnionById('P3')!);
+    expect(ph3.status).toBe('M');
+    expect(ph3.systematicName).toContain('фосфин');
+    expect(ph3.referenceArticle).toContain('Phosphine');
+
+    const kbro4 = resolveSolubility(k1, getAnionById('BrO4')!);
+    expect(kbro4.status).toBe('P');
+    expect(kbro4.referenceArticle).toContain('Appelman');
+
+    const kio4 = resolveSolubility(k1, getAnionById('IO4')!);
+    expect(kio4.status).toBe('M');
+    expect(kio4.referenceArticle).toContain('Metaperiodate');
+
+    const mnso3 = resolveSolubility(mn2, getAnionById('SO3')!);
+    expect(mnso3.status).toBe('U');
+    expect(mnso3.systematicName).toBe('сульфит марганца(II)');
+    expect(mnso3.referenceArticle).toContain('MnSO₃');
+
+    const fe6oh = resolveSolubility(fe6, getAnionById('OH1')!);
+    expect(fe6oh.status).toBe('R');
+    expect(fe6oh.referenceArticle).toContain('Ferrates');
+
+    const kfeo4 = resolveSolubility(k1, getAnionById('FeO4')!);
+    expect(kfeo4.status).toBe('P');
+    expect(kfeo4.systematicName).toBe('феррат(VI) калия');
+  });
+
+  it('dramatically reduces excessive unknown (?) entries across non-FIPI ions and normalizes tableFontSize', () => {
+    let nonFipiTotal = 0;
+    let nonFipiUnknown = 0;
+    for (const c of CATIONS) {
+      for (const a of ANIONS) {
+        const res = resolveSolubility(c, a);
+        if (res.source !== 'Официальная таблица ФИПИ') {
+          nonFipiTotal += 1;
+          if (res.status === 'U') {
+            nonFipiUnknown += 1;
+          }
+        }
+      }
+    }
+    expect(nonFipiUnknown / nonFipiTotal).toBeLessThan(0.06);
+
+    expect(resolveSolubility(getCationById('Ti4')!, getAnionById('Cl1')!).status).toBe('R');
+    expect(resolveSolubility(getCationById('Bi3')!, getAnionById('NO3')!).status).toBe('R');
+    expect(resolveSolubility(getCationById('Co3')!, getAnionById('OH1')!).status).toBe('N');
+    expect(resolveSolubility(getCationById('Ag2')!, getAnionById('NO3')!).status).toBe('R');
+    expect(resolveSolubility(getCationById('Ca2')!, getAnionById('P2O7')!).status).toBe('N');
+    expect(resolveSolubility(getCationById('Na1')!, getAnionById('H2PO2')!).status).toBe('P');
+    expect(resolveSolubility(getCationById('Ba2')!, getAnionById('BrO3')!).status).toBe('M');
+    expect(resolveSolubility(getCationById('Ag1')!, getAnionById('IO3')!).status).toBe('N');
+    expect(resolveSolubility(getCationById('K1')!, getAnionById('ClO2')!).status).toBe('P');
+    expect(resolveSolubility(getCationById('Ba2')!, getAnionById('S2O6')!).status).toBe('P');
+
+    expect(sanitizePersistedConfig({ tableFontSize: 17.5 }).tableFontSize).toBe(17.5);
+    expect(sanitizePersistedConfig({ tableFontSize: 99 }).tableFontSize).toBe(20);
+    expect(sanitizePersistedConfig({ tableFontSize: 2 }).tableFontSize).toBe(9);
+  });
 });

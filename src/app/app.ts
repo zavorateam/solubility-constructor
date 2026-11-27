@@ -11,7 +11,8 @@ import {
 import { FormControl, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
 import { MatIconModule } from '@angular/material/icon';
 import {
-  ACTIVITY_LABEL_FONT_SIZES,
+  ACTIVITY_LABEL_FONT_SIZE_MAX,
+  ACTIVITY_LABEL_FONT_SIZE_MIN,
   ACTIVITY_RULES,
   ACTIVITY_SERIES,
   ANIONS,
@@ -24,6 +25,7 @@ import {
   DEFAULT_ACTIVITY_SERIES_IDS,
   DEFAULT_FONT_ID,
   DEFAULT_STATUS_BACKGROUNDS,
+  DEFAULT_TABLE_FONT_SIZE,
   DEFAULT_THRESHOLDS,
   FIPI_ANION_IDS,
   FIPI_CATION_IDS,
@@ -38,6 +40,7 @@ import {
   getThemeDefinition,
   isEditableStatus,
   normalizeActivityLabelFontSize,
+  normalizeTableFontSize,
   normalizeThresholds,
   OXIDATION_PRESET_ANION_IDS,
   OXIDATION_PRESET_CATION_IDS,
@@ -45,6 +48,8 @@ import {
   resolveActivitySeries,
   resolveSolubility,
   sanitizePersistedConfig,
+  TABLE_FONT_SIZE_MAX,
+  TABLE_FONT_SIZE_MIN,
   THEMES,
   validateCustomIon,
   type ActivityIntervalLane,
@@ -697,7 +702,7 @@ const CELL_STATUS_CHOICES: readonly {
                         ? ion.name + ' уже в таблице'
                         : 'Добавить катион ' + ion.name + ' ' + ion.oxidationState
                     "
-                    [title]="ion.name + ' · степень окисления ' + ion.oxidationState"
+                    [title]="ion.name + '; степень окисления ' + ion.oxidationState"
                   >
                     <span class="ion-formula">
                       @for (part of cationTokens(ion).parts; track $index) {
@@ -874,7 +879,7 @@ const CELL_STATUS_CHOICES: readonly {
                         ? ion.name + ' уже в таблице'
                         : 'Добавить анион ' + ion.name
                     "
-                    [title]="ion.name + ' · ' + ion.category"
+                    [title]="ion.name + '; ' + ion.category"
                   >
                     <span class="ion-formula">
                       @for (part of anionTokens(ion).parts; track $index) {
@@ -1002,6 +1007,36 @@ const CELL_STATUS_CHOICES: readonly {
                   <option [value]="opt.id" [selected]="fontId() === opt.id">{{ opt.label }}</option>
                 }
               </select>
+            </div>
+
+            <div class="control-row font-size-control">
+              <div class="font-size-head">
+                <label for="table-font-size-input" class="control-label">Размер шрифта таблицы</label>
+                <div class="font-size-meta">
+                  <span class="font-size-value tabular-nums">{{ tableFontSize() }} pt</span>
+                  @if (tableFontSize() !== defaultTableFontSize) {
+                    <button
+                      type="button"
+                      class="text-link-btn neutral"
+                      (click)="resetTableFontSize()"
+                      title="Сбросить размер шрифта (13 pt)"
+                    >
+                      Сброс
+                    </button>
+                  }
+                </div>
+              </div>
+              <input
+                id="table-font-size-input"
+                type="range"
+                class="range-input"
+                [min]="tableFontSizeMin"
+                [max]="tableFontSizeMax"
+                step="0.5"
+                [value]="tableFontSize()"
+                (input)="onTableFontSizeInput($event)"
+                aria-label="Размер шрифта таблицы в пунктах"
+              />
             </div>
 
             <div class="control-row">
@@ -1302,7 +1337,7 @@ const CELL_STATUS_CHOICES: readonly {
                 @for (metal of activitySeries(); track metal.id; let idx = $index) {
                   <div class="activity-metal-row">
                     <span>
-                      <strong>{{ metal.symbol }}</strong> · {{ metal.name }}
+                      <strong>{{ metal.symbol }}</strong>; {{ metal.name }}
                     </span>
                     <div class="selected-item-actions">
                       <button
@@ -1431,19 +1466,35 @@ const CELL_STATUS_CHOICES: readonly {
                   </div>
                 </div>
 
-                <div class="control-row">
-                  <label class="control-label" for="rule-font-size-select">Размер шрифта подписи</label>
-                  <select
-                    id="rule-font-size-select"
-                    class="select-field"
+                <div class="control-row font-size-control">
+                  <div class="font-size-head">
+                    <label class="control-label" for="rule-font-size-input">Размер шрифта подписи</label>
+                    <div class="font-size-meta">
+                      <span class="font-size-value tabular-nums">{{ ruleFontSizeDraft() }} px</span>
+                      @if (ruleFontSizeDraft() !== defaultActivityLabelFontSize) {
+                        <button
+                          type="button"
+                          id="rule-font-size-reset-btn"
+                          class="text-link-btn neutral"
+                          (click)="resetRuleFontSize()"
+                          title="Сбросить размер подписи (9.5 px)"
+                        >
+                          Сброс
+                        </button>
+                      }
+                    </div>
+                  </div>
+                  <input
+                    id="rule-font-size-input"
+                    type="range"
+                    class="range-input"
+                    [min]="activityLabelFontSizeMin"
+                    [max]="activityLabelFontSizeMax"
+                    step="0.5"
                     formControlName="fontSize"
-                  >
-                    @for (sz of activityLabelFontSizes; track sz) {
-                      <option [ngValue]="sz">
-                        {{ sz }} px@if (sz === 9.5) { (по умолчанию)}
-                      </option>
-                    }
-                  </select>
+                    (input)="onRuleFontSizeInput($event)"
+                    aria-label="Размер шрифта подписи интервала в пикселях"
+                  />
                 </div>
 
                 <div class="control-row">
@@ -1502,18 +1553,22 @@ const CELL_STATUS_CHOICES: readonly {
         </aside>
 
         <main class="table-stage">
-          <div class="sheet-card" [style.--sheet-font]="currentFont().css">
+          <div
+            class="sheet-card"
+            [class.is-contrast-sheet]="theme() === 'contrast'"
+            [style.--sheet-font]="currentFont().css"
+            [style.--sheet-font-pt]="tableFontSize()"
+            [style.--sheet-font-scale]="tableFontSize() / defaultTableFontSize"
+          >
             <div class="sheet-header">
               <div>
                 <h1 class="sheet-title">Растворимость кислот, солей и оснований в воде</h1>
                 <p class="sheet-meta tabular-nums">
-                  <span>Катионов: {{ selectedCations().length }}</span>
-                  <span aria-hidden="true">·</span>
-                  <span>Анионов: {{ selectedAnions().length }}</span>
-                  <span aria-hidden="true">·</span>
+                  <span>Катионов: {{ selectedCations().length }};</span>
+                  <span>Анионов: {{ selectedAnions().length }};</span>
                   <span>Соединений: {{ selectedCations().length * selectedAnions().length }}</span>
                   <span class="paper-badge">
-                    {{ paperSize() }} · {{ orientation() === 'landscape' ? 'альбомная' : 'книжная' }}
+                    {{ paperSize() }}; {{ orientation() === 'landscape' ? 'альбомная' : 'книжная' }}
                   </span>
                   @if (isCustomThresholdActive()) {
                     <span class="paper-badge">
@@ -1525,13 +1580,18 @@ const CELL_STATUS_CHOICES: readonly {
               @if (inspectedCell(); as detail) {
                 <div class="inspector-inline print-hide" role="region" aria-label="Карточка соединения">
                   <div class="inspector-main">
-                    <div class="inspector-formula">
-                      @if (detail.formula.isValid) {
-                        @for (token of detail.formula.tokens; track $index) {
-                          <span>{{ token.text }}@if (token.sub) {<sub>{{ token.sub }}</sub>}</span>
+                    <div class="inspector-formula-row">
+                      <div class="inspector-formula">
+                        @if (detail.formula.isValid) {
+                          @for (token of detail.formula.tokens; track $index) {
+                            <span>{{ token.text }}@if (token.sub) {<sub>{{ token.sub }}</sub>}</span>
+                          }
+                        } @else {
+                          <span>—</span>
                         }
-                      } @else {
-                        <span>—</span>
+                      </div>
+                      @if (detail.solubility.systematicName && detail.solubility.systematicName !== '—') {
+                        <span class="inspector-nomenclature">{{ detail.solubility.systematicName }}</span>
                       }
                     </div>
                     <div class="inspector-ions">
@@ -1540,43 +1600,60 @@ const CELL_STATUS_CHOICES: readonly {
                           <span>{{ part.text }}@if (part.sub) {<sub>{{ part.sub }}</sub>}</span>
                         }
                         <sup>{{ cationTokens(detail.cation).chargeSup }}</sup>
-                      </span>
-                      <span> + </span>
-                      <span>
+                        <span> + </span>
                         @for (part of anionTokens(detail.anion).parts; track $index) {
                           <span>{{ part.text }}@if (part.sub) {<sub>{{ part.sub }}</sub>}</span>
                         }
-                        <sup>{{ anionTokens(detail.anion).chargeSup }}</sup>
+                        <sup>{{ anionTokens(detail.anion).chargeSup }}</sup>;
                       </span>
-                      <span aria-hidden="true">·</span>
-                      <span>{{ detail.cation.name }} ({{ detail.cation.oxidationState }})</span>
-                      <span aria-hidden="true">·</span>
+                      <span>{{ detail.cation.name }} ({{ detail.cation.oxidationState }});</span>
                       <span>{{ detail.anion.name }}</span>
                     </div>
                     <div class="inspector-math tabular-nums">
                       @if (detail.formula.isValid) {
                         <span>
                           НОД({{ detail.cation.charge }}, {{ -detail.anion.charge }}) = {{ detail.formula.gcdValue }}
-                          → соотношение {{ detail.formula.cationCount }} : {{ detail.formula.anionCount }}
+                          → соотношение {{ detail.formula.cationCount }} : {{ detail.formula.anionCount }};
                         </span>
-                        <span aria-hidden="true">·</span>
                       }
                       <strong>
-                        @if (detail.solubility.mark) {
-                          {{ detail.solubility.mark }} —
-                        }
-                        {{ detail.solubility.label }}
+                        {{
+                          detail.solubility.mark === '—'
+                            ? '— ' + detail.solubility.label
+                            : (detail.solubility.mark ? detail.solubility.mark + ' — ' : '') + detail.solubility.label
+                        }}
                       </strong>
-                      @if (detail.solubility.concreteSolubility) {
-                        <span aria-hidden="true">·</span>
-                        <span>{{ detail.solubility.concreteSolubility }}</span>
+                      @if (
+                        (detail.solubility.status === 'P' ||
+                          detail.solubility.status === 'M' ||
+                          detail.solubility.status === 'N') &&
+                        detail.solubility.concreteSolubility
+                      ) {
+                        <span>({{ detail.solubility.concreteSolubility }})</span>
                       }
-                      @if (detail.solubility.normalizedSolubility !== null) {
-                        <span aria-hidden="true">·</span>
-                        <span>Шкала (0–1): <strong>{{ detail.solubility.normalizedSolubility.toFixed(2) }}</strong></span>
+                      @if (
+                        detail.solubility.status === 'P' ||
+                        detail.solubility.status === 'M' ||
+                        detail.solubility.status === 'N'
+                      ) {
+                        <span>— {{ detail.solubility.description }}</span>
                       }
-                      <span aria-hidden="true">·</span>
-                      <span>{{ detail.solubility.description }}</span>
+                      @if (detail.solubility.referenceArticle && detail.solubility.referenceArticle !== '—') {
+                        <span class="inspector-ref-inline">
+                          Статья:
+                          @if (detail.solubility.referenceUrl) {
+                            <a
+                              class="inspector-ref-link"
+                              [href]="detail.solubility.referenceUrl"
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              [title]="detail.solubility.referenceCitation"
+                            >{{ detail.solubility.referenceArticle }}</a>
+                          } @else {
+                            <span [title]="detail.solubility.referenceCitation">{{ detail.solubility.referenceArticle }}</span>
+                          }
+                        </span>
+                      }
                     </div>
                     @if (detail.solubility.trivialName) {
                       <div class="inspector-trivial">
@@ -1592,20 +1669,20 @@ const CELL_STATUS_CHOICES: readonly {
                     <div class="inspector-source">
                       <span>Источник: {{ detail.solubility.source }}</span>
                       @if (detail.solubility.precipitateNote) {
-                        <span aria-hidden="true">·</span>
-                        <span class="swatch-inline" [style.background-color]="detail.solubility.precipitateColor ?? 'transparent'"></span>
-                        <span>{{ detail.solubility.precipitateNote }}</span>
+                        <span class="inspector-precipitate">
+                          <span class="swatch-inline" [style.background-color]="detail.solubility.precipitateColor ?? 'transparent'"></span>
+                          <span>{{ detail.solubility.precipitateNote }}</span>
+                        </span>
                       } @else if (detail.hasOverride && detail.solubility.precipitateColor) {
-                        <span aria-hidden="true">·</span>
-                        <span class="swatch-inline" [style.background-color]="detail.solubility.precipitateColor"></span>
-                        <span>Пользовательский цвет</span>
+                        <span class="inspector-precipitate">
+                          <span class="swatch-inline" [style.background-color]="detail.solubility.precipitateColor"></span>
+                          <span>Пользовательский цвет</span>
+                        </span>
                       }
                       @if (detail.solubility.productFormula) {
-                        <span aria-hidden="true">·</span>
                         <span>Продукт разложения / осадка: <strong>{{ detail.solubility.productFormula }}</strong></span>
                       }
                       @if (detail.solubility.decompositionConditions) {
-                        <span aria-hidden="true">·</span>
                         <span>Условия: {{ detail.solubility.decompositionConditions }}</span>
                       }
                     </div>
@@ -1672,6 +1749,7 @@ const CELL_STATUS_CHOICES: readonly {
                   class="solubility-matrix"
                   [class.density-compact]="densityMode() === 'compact'"
                   [class.density-large]="densityMode() === 'large'"
+                  [class.no-formulas]="!showFormulas()"
                 >
                   <thead>
                     <tr>
@@ -1684,7 +1762,7 @@ const CELL_STATUS_CHOICES: readonly {
                           scope="col"
                           class="col-header"
                           [class.is-axis-hover]="hoveredColId() === col.cation.id"
-                          [title]="col.cation.name + ' · степень окисления ' + col.cation.oxidationState"
+                          [title]="col.cation.name + '; степень окисления ' + col.cation.oxidationState"
                         >
                           <span class="header-ion">
                             @for (part of col.tokens.parts; track $index) {
@@ -1703,7 +1781,7 @@ const CELL_STATUS_CHOICES: readonly {
                           scope="row"
                           class="row-header"
                           [class.is-axis-hover]="hoveredRowId() === row.anion.id"
-                          [title]="row.anion.name + ' · ' + row.anion.category"
+                          [title]="row.anion.name + '; ' + row.anion.category"
                         >
                           <span class="header-ion">
                             @for (part of row.anionTokens.parts; track $index) {
@@ -1758,13 +1836,12 @@ const CELL_STATUS_CHOICES: readonly {
                               [title]="
                                 cell.formula.plainText +
                                 (cell.solubility.trivialName ? ' (' + cell.solubility.trivialName + ')' : '') +
-                                ' · ' +
+                                '; ' +
                                 cell.solubility.label +
-                                (cell.solubility.concreteSolubility ? ' (' + cell.solubility.concreteSolubility + ')' : '') +
-                                (cell.solubility.normalizedSolubility !== null ? ' · 0–1: ' + cell.solubility.normalizedSolubility.toFixed(2) : '') +
-                                (cell.solubility.productFormula ? ' · продукт: ' + cell.solubility.productFormula : '') +
-                                (cell.solubility.decompositionConditions ? ' · условия: ' + cell.solubility.decompositionConditions : '') +
-                                (cell.solubility.precipitateNote ? ' · ' + cell.solubility.precipitateNote : '')
+                                ((cell.solubility.status === 'P' || cell.solubility.status === 'M' || cell.solubility.status === 'N') && cell.solubility.concreteSolubility ? ' (' + cell.solubility.concreteSolubility + ')' : '') +
+                                (cell.solubility.productFormula ? '; продукт: ' + cell.solubility.productFormula : '') +
+                                (cell.solubility.decompositionConditions ? '; условия: ' + cell.solubility.decompositionConditions : '') +
+                                (cell.solubility.precipitateNote ? '; ' + cell.solubility.precipitateNote : '')
                               "
                             >
                               @if (cell.hasOverride) {
@@ -1793,27 +1870,41 @@ const CELL_STATUS_CHOICES: readonly {
             }
 
             <!-- Legend -->
-            <footer class="legend-bar" aria-label="Обозначения растворимости">
-              <div class="legend-item">
-                <span class="legend-box status-p" [style.background-color]="legendBg('P')" [style.color]="legendInk('P')">Р</span>
-                <span>растворимо (&gt; 1 г / 100 г H₂O)</span>
-              </div>
-              <div class="legend-item">
-                <span class="legend-box status-m" [style.background-color]="legendBg('M')" [style.color]="legendInk('M')">М</span>
-                <span>малорастворимо (0,1–1 г / 100 г H₂O)</span>
-              </div>
-              <div class="legend-item">
-                <span class="legend-box status-n" [style.background-color]="legendBg('N')" [style.color]="legendInk('N')">Н</span>
-                <span>нерастворимо (&lt; 0,01 г / 1000 г H₂O)</span>
-              </div>
-              <div class="legend-item">
-                <span class="legend-box status-r" [style.background-color]="legendBg('R')" [style.color]="legendInk('R')">—</span>
-                <span>в водной среде разлагается</span>
-              </div>
-              <div class="legend-item">
-                <span class="legend-box status-u" [style.background-color]="legendBg('U')" [style.color]="legendInk('U')">?</span>
-                <span>нет достоверных сведений</span>
-              </div>
+            <footer
+              class="legend-bar"
+              [class.legend-contrast]="theme() === 'contrast'"
+              aria-label="Обозначения растворимости"
+            >
+              @if (theme() === 'contrast') {
+                <div class="legend-contrast-grid">
+                  <span>«Р» – растворяется (&gt; 1 г на 100 г H₂O);</span>
+                  <span>«М» – мало растворяется (от 0,1 г до 1 г на 100 г H₂O)</span>
+                  <span>«Н» – не растворяется (меньше 0,01 г на 1000 г воды);</span>
+                  <span>«–» – в водной среде разлагается</span>
+                  <span class="legend-contrast-wide">«?» – нет достоверных сведений о существовании соединений</span>
+                </div>
+              } @else {
+                <div class="legend-item">
+                  <span class="legend-box status-p" [style.background-color]="legendBg('P')" [style.color]="legendInk('P')">Р</span>
+                  <span>растворимо (&gt; 1 г / 100 г H₂O)</span>
+                </div>
+                <div class="legend-item">
+                  <span class="legend-box status-m" [style.background-color]="legendBg('M')" [style.color]="legendInk('M')">М</span>
+                  <span>малорастворимо (0,1–1 г / 100 г H₂O)</span>
+                </div>
+                <div class="legend-item">
+                  <span class="legend-box status-n" [style.background-color]="legendBg('N')" [style.color]="legendInk('N')">Н</span>
+                  <span>нерастворимо (&lt; 0,01 г / 1000 г H₂O)</span>
+                </div>
+                <div class="legend-item">
+                  <span class="legend-box status-r" [style.background-color]="legendBg('R')" [style.color]="legendInk('R')">—</span>
+                  <span>в водной среде разлагается</span>
+                </div>
+                <div class="legend-item">
+                  <span class="legend-box status-u" [style.background-color]="legendBg('U')" [style.color]="legendInk('U')">?</span>
+                  <span>нет достоверных сведений</span>
+                </div>
+              }
             </footer>
 
             @if (showActivitySeries()) {
@@ -2111,9 +2202,9 @@ const CELL_STATUS_CHOICES: readonly {
                 }
                 <div class="modal-preview tabular-nums">
                   <span>
-                    Катионов: {{ previewCfg.metals.length }} · Анионов: {{ previewCfg.anions.length }}
+                    Катионов: {{ previewCfg.metals.length }}; Анионов: {{ previewCfg.anions.length }}
                     @if (previewCfg.customCations.length + previewCfg.customAnions.length > 0) {
-                      · Своих ионов: {{ previewCfg.customCations.length + previewCfg.customAnions.length }}
+                      ; Своих ионов: {{ previewCfg.customCations.length + previewCfg.customAnions.length }}
                     }
                   </span>
                   <span class="paper-badge">
@@ -2131,12 +2222,12 @@ const CELL_STATUS_CHOICES: readonly {
             } @else {
               <form class="modal-form" [formGroup]="restoreCodeForm" (ngSubmit)="submitRestoreCode()">
                 <label class="rule-field-label" for="restoreCodeInput">
-                  <span>Ключ из имени файла (29 символов), числовой код или ссылка #s=…</span>
+                  <span>Ключ из имени файла (38 или 29 символов), числовой код или ссылка #s=…</span>
                   <textarea
                     id="restoreCodeInput"
                     class="textarea-field"
                     rows="4"
-                    placeholder="Вставьте 29-символьный ключ из экспорта, числовой код или ссылку..."
+                    placeholder="Вставьте 38- или 29-символьный ключ из экспорта, числовой код или ссылку..."
                     formControlName="codeText"
                   ></textarea>
                 </label>
@@ -2214,10 +2305,13 @@ const CELL_STATUS_CHOICES: readonly {
                 } @else {
                   <span>—</span>
                 }
-                · {{ cellDetail.cation.name }} + {{ cellDetail.anion.name }}
+                @if (cellDetail.solubility.systematicName && cellDetail.solubility.systematicName !== '—') {
+                  ({{ cellDetail.solubility.systematicName }})
+                }
+                ; {{ cellDetail.cation.name }} + {{ cellDetail.anion.name }}
               </span>
               <span class="paper-badge">
-                {{ cellDetail.solubility.mark ? cellDetail.solubility.mark + ' · ' : '' }}{{ cellDetail.solubility.label }}
+                {{ cellDetail.solubility.mark ? cellDetail.solubility.mark + '; ' : '' }}{{ cellDetail.solubility.label }}
               </span>
             </div>
 
@@ -2489,8 +2583,8 @@ const CELL_STATUS_CHOICES: readonly {
 
             <div class="print-preview-meta tabular-nums">
               <span>
-                Лист: {{ paperSize() }} · {{ orientation() === 'landscape' ? 'альбомная' : 'книжная' }}
-                · Страниц: {{ printPreviewPages().length }}
+                Лист: {{ paperSize() }}; {{ orientation() === 'landscape' ? 'альбомная' : 'книжная' }};
+                Страниц: {{ printPreviewPages().length }}
               </span>
               @if (printPreviewPages().length > 1) {
                 <span>Включён справочник тривиальных названий</span>
@@ -2500,7 +2594,7 @@ const CELL_STATUS_CHOICES: readonly {
             <div class="print-preview-pages">
               @for (page of printPreviewPages(); track page.index) {
                 <div class="print-preview-page-card">
-                  <span class="print-preview-page-caption">Страница {{ page.index }} · {{ page.title }}</span>
+                  <span class="print-preview-page-caption">Страница {{ page.index }}; {{ page.title }}</span>
                   <img
                     class="print-preview-page-img"
                     [src]="page.dataUrl"
@@ -2546,9 +2640,14 @@ export class App {
   readonly fontOptions = FONT_OPTIONS;
   readonly statusPickerItems = STATUS_PICKER_ITEMS;
   readonly cellStatusChoices = CELL_STATUS_CHOICES;
-  readonly activityLabelFontSizes = ACTIVITY_LABEL_FONT_SIZES;
   readonly allActivityMetals = ACTIVITY_SERIES;
   readonly headerUiOptions = HEADER_UI_OPTIONS;
+  readonly defaultTableFontSize = DEFAULT_TABLE_FONT_SIZE;
+  readonly tableFontSizeMin = TABLE_FONT_SIZE_MIN;
+  readonly tableFontSizeMax = TABLE_FONT_SIZE_MAX;
+  readonly defaultActivityLabelFontSize = DEFAULT_ACTIVITY_LABEL_FONT_SIZE;
+  readonly activityLabelFontSizeMin = ACTIVITY_LABEL_FONT_SIZE_MIN;
+  readonly activityLabelFontSizeMax = ACTIVITY_LABEL_FONT_SIZE_MAX;
 
   readonly customCations = signal<readonly Cation[]>([]);
   readonly customAnions = signal<readonly Anion[]>([]);
@@ -2558,6 +2657,7 @@ export class App {
 
   readonly theme = signal<ThemeId>('ege');
   readonly fontId = signal<string>(DEFAULT_FONT_ID);
+  readonly tableFontSize = signal<number>(DEFAULT_TABLE_FONT_SIZE);
   readonly paperSize = signal<PaperSize>('A4');
   readonly orientation = signal<PaperOrientation>('landscape');
   readonly densityMode = signal<DensityMode>('standard');
@@ -2665,6 +2765,7 @@ export class App {
   private readonly customAnionFormulaValue = signal('');
   private readonly customAnionChargeValue = signal(1);
   readonly ruleLevelDraft = signal<number>(ACTIVITY_RULES[0].level);
+  readonly ruleFontSizeDraft = signal<number>(DEFAULT_ACTIVITY_LABEL_FONT_SIZE);
   private toastTimerId: number | null = null;
   private initialized = false;
 
@@ -2781,17 +2882,26 @@ export class App {
     return { parts, chargeSup };
   });
 
+  private normalizeSearchText(value: string): string {
+    return value
+      .trim()
+      .toLowerCase()
+      .replaceAll('ё', 'е')
+      .replaceAll('й', 'и')
+      .replace(/[₀₁₂₃₄₅₆₇₈₉]/g, (ch) => String('₀₁₂₃₄₅₆₇₈₉'.indexOf(ch)));
+  }
+
   readonly groupedCations = computed<readonly GroupedCations[]>(() => {
-    const query = this.cationSearch().trim().toLowerCase();
+    const query = this.normalizeSearchText(this.cationSearch());
     const filtered = this.allCations().filter((ion) => {
       if (!query) {
         return true;
       }
       return (
-        ion.name.toLowerCase().includes(query) ||
-        ion.symbol.toLowerCase().includes(query) ||
-        ion.oxidationState.toLowerCase().includes(query) ||
-        ion.category.toLowerCase().includes(query)
+        this.normalizeSearchText(ion.name).includes(query) ||
+        this.normalizeSearchText(ion.symbol).includes(query) ||
+        this.normalizeSearchText(ion.oxidationState).includes(query) ||
+        this.normalizeSearchText(ion.category).includes(query)
       );
     });
 
@@ -2806,15 +2916,15 @@ export class App {
   });
 
   readonly groupedAnions = computed<readonly GroupedAnions[]>(() => {
-    const query = this.anionSearch().trim().toLowerCase();
+    const query = this.normalizeSearchText(this.anionSearch());
     const filtered = this.allAnions().filter((ion) => {
       if (!query) {
         return true;
       }
       return (
-        ion.name.toLowerCase().includes(query) ||
-        ion.formula.toLowerCase().includes(query) ||
-        ion.category.toLowerCase().includes(query)
+        this.normalizeSearchText(ion.name).includes(query) ||
+        this.normalizeSearchText(ion.formula).includes(query) ||
+        this.normalizeSearchText(ion.category).includes(query)
       );
     });
 
@@ -2886,19 +2996,21 @@ export class App {
         const formula = buildCompoundFormula(cation, anion);
         const solubility = resolveSolubility(cation, anion, thresholdBounds, override);
 
-        const hasCustomColor = Boolean(override?.color);
+        const isContrast = themeObj.id === 'contrast';
+        const hasCustomColor = !isContrast && Boolean(override?.color);
         const isPrecipColored =
+          !isContrast &&
           !hasCustomColor &&
           usePrecipColors &&
           solubility.precipitateColor !== null &&
           (solubility.status === 'M' || solubility.status === 'N' || solubility.status === 'R');
 
         const statusColor =
-          solubility.status === 'W'
+          solubility.status === 'W' || isContrast
             ? themeObj.paper
             : statusMap[solubility.status];
 
-        const statusBg = useSolubilityColors ? statusColor : themeObj.paper;
+        const statusBg = useSolubilityColors && !isContrast ? statusColor : themeObj.paper;
         const bgColor =
           hasCustomColor && override?.color
             ? override.color
@@ -2907,7 +3019,7 @@ export class App {
               : statusBg;
 
         const textColor =
-          hasCustomColor || isPrecipColored || (useSolubilityColors && solubility.status !== 'W')
+          hasCustomColor || isPrecipColored || (!isContrast && useSolubilityColors && solubility.status !== 'W')
             ? contrastInkForHex(bgColor)
             : themeObj.ink;
 
@@ -3005,6 +3117,13 @@ export class App {
       }
     });
 
+    this.ruleEditorForm.controls.fontSize.valueChanges.subscribe((rawSz) => {
+      const normalized = normalizeActivityLabelFontSize(Number(rawSz));
+      if (normalized !== undefined) {
+        this.ruleFontSizeDraft.set(normalized);
+      }
+    });
+
     if (this.isBrowser) {
       this.sidebarOpen.set(window.innerWidth > 960);
       this.loadPersistedConfig();
@@ -3085,6 +3204,7 @@ export class App {
       customAnions: this.customAnions(),
       theme: this.theme(),
       font: this.fontId(),
+      tableFontSize: this.tableFontSize(),
       paperSize: this.paperSize(),
       orientation: this.orientation(),
       densityMode: this.densityMode(),
@@ -3108,6 +3228,7 @@ export class App {
     this.selectedAnionIds.set([...safe.anions]);
     this.theme.set(safe.theme);
     this.fontId.set(safe.font);
+    this.tableFontSize.set(safe.tableFontSize);
     this.paperSize.set(safe.paperSize);
     this.orientation.set(safe.orientation);
     this.densityMode.set(safe.densityMode);
@@ -3143,15 +3264,18 @@ export class App {
       typeof rule.level === 'number' && Number.isFinite(rule.level) && rule.level >= 1
         ? Math.trunc(rule.level)
         : getDefaultLevelForGroup(rule.group);
+    const normalizedFontSize =
+      normalizeActivityLabelFontSize(rule.fontSize) ?? DEFAULT_ACTIVITY_LABEL_FONT_SIZE;
     this.ruleEditorForm.setValue({
       label: rule.label,
       shortLabel: rule.shortLabel,
       level: normalizedLevel,
       color: rule.color,
-      fontSize: normalizeActivityLabelFontSize(rule.fontSize) ?? DEFAULT_ACTIVITY_LABEL_FONT_SIZE,
+      fontSize: normalizedFontSize,
       note: rule.note,
     });
     this.ruleLevelDraft.set(normalizedLevel);
+    this.ruleFontSizeDraft.set(normalizedFontSize);
     this.ruleMembersDraft.set([...rule.members]);
   }
 
@@ -3547,6 +3671,17 @@ export class App {
     this.fontId.set(getFontOption(val).id);
   }
 
+  onTableFontSizeInput(event: Event): void {
+    const raw = Number((event.target as HTMLInputElement).value);
+    if (Number.isFinite(raw)) {
+      this.tableFontSize.set(normalizeTableFontSize(raw));
+    }
+  }
+
+  resetTableFontSize(): void {
+    this.tableFontSize.set(DEFAULT_TABLE_FONT_SIZE);
+  }
+
   onPaperSizeChange(event: Event): void {
     const val = (event.target as HTMLSelectElement).value;
     if (val === 'A3' || val === 'A4' || val === 'A5' || val === 'B4' || val === 'B5') {
@@ -3746,6 +3881,20 @@ export class App {
     this.ruleLevelDraft.set(next);
   }
 
+  onRuleFontSizeInput(event: Event): void {
+    const raw = Number((event.target as HTMLInputElement).value);
+    const normalized = normalizeActivityLabelFontSize(raw);
+    if (normalized !== undefined) {
+      this.ruleEditorForm.controls.fontSize.setValue(normalized, { emitEvent: false });
+      this.ruleFontSizeDraft.set(normalized);
+    }
+  }
+
+  resetRuleFontSize(): void {
+    this.ruleEditorForm.controls.fontSize.setValue(DEFAULT_ACTIVITY_LABEL_FONT_SIZE, { emitEvent: false });
+    this.ruleFontSizeDraft.set(DEFAULT_ACTIVITY_LABEL_FONT_SIZE);
+  }
+
   saveRuleEdits(): void {
     const targetId = this.activeRuleId();
     if (!targetId || this.ruleEditorForm.invalid) {
@@ -3772,6 +3921,8 @@ export class App {
     );
     this.ruleEditorForm.controls.level.setValue(level, { emitEvent: false });
     this.ruleLevelDraft.set(level);
+    this.ruleEditorForm.controls.fontSize.setValue(fontSize, { emitEvent: false });
+    this.ruleFontSizeDraft.set(fontSize);
     this.showToast('Интервал обновлён');
   }
 
@@ -3947,18 +4098,21 @@ export class App {
     const vitalKey = !hasShareParam ? extractVitalDataKey(raw) : '';
     const extracted = extractShareCode(raw);
 
-    if (vitalKey && (!extracted || extracted.length < 36)) {
+    if (vitalKey && (!extracted || extracted.length <= 38)) {
       try {
         const decoded = decodeVitalDataKey(vitalKey, this.buildCurrentConfig());
         this.modalError.set('');
         this.pendingRestoreMode.set('vital');
         this.pendingRestoreConfig.set(decoded);
+        return;
       } catch (err) {
-        this.modalError.set(
-          err instanceof Error ? err.message : 'Не удалось расшифровать ключ данных.',
-        );
+        if (!extracted) {
+          this.modalError.set(
+            err instanceof Error ? err.message : 'Не удалось расшифровать ключ данных.',
+          );
+          return;
+        }
       }
-      return;
     }
 
     if (extracted) {
@@ -3975,7 +4129,7 @@ export class App {
       return;
     }
 
-    this.modalError.set('Не найден корректный ключ данных (29 символов), числовой код или параметр #s=…');
+    this.modalError.set('Не найден корректный ключ данных (38 или 29 символов), числовой код или параметр #s=…');
   }
 
   cancelRestoreConfirm(): void {
@@ -4183,14 +4337,14 @@ export class App {
   }
 
   legendBg(status: SolubilityStatus): string {
-    if (!this.showSolubilityColors() || status === 'W') {
+    if (this.theme() === 'contrast' || !this.showSolubilityColors() || status === 'W') {
       return this.currentTheme().paper;
     }
     return this.statusBackgrounds()[status];
   }
 
   legendInk(status: SolubilityStatus): string {
-    if (!this.showSolubilityColors() || status === 'W') {
+    if (this.theme() === 'contrast' || !this.showSolubilityColors() || status === 'W') {
       return this.currentTheme().ink;
     }
     return contrastInkForHex(this.statusBackgrounds()[status]);
@@ -4405,8 +4559,10 @@ export class App {
       statusBgMap: { ...this.statusBackgrounds(), W: this.currentTheme().paper },
       paperSize: this.paperSize(),
       orientation: this.orientation(),
+      densityMode: this.densityMode(),
       fontCss: fontOpt.css,
       wordFont: fontOpt.wordFont,
+      tableFontSize: this.tableFontSize(),
       theme: this.currentTheme(),
     };
   }

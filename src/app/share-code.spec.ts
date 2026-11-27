@@ -71,6 +71,7 @@ describe('Share Code Codec — SOL1 BigInt + CRC32', () => {
       customAnions: [customAn],
       theme: 'dark' as const,
       font: 'Georgia',
+      tableFontSize: 17.5,
       paperSize: 'A3' as const,
       orientation: 'portrait' as const,
       densityMode: 'compact' as const,
@@ -174,8 +175,8 @@ describe('Share Code Codec — SOL1 BigInt + CRC32', () => {
     const emptyCfg = { ...def, metals: [], anions: [], activity: [] };
     const fullVitalCfg = {
       ...def,
-      metals: ['H1', 'Li1', 'Fe3', 'Cu2', 'UO2'],
-      anions: ['OH1', 'Cl1', 'SO4', 'O2'],
+      metals: ['H1', 'Li1', 'Fe3', 'Cu2', 'UO2', 'Fe6'],
+      anions: ['OH1', 'Cl1', 'SO4', 'S2O8', 'BrO4', 'IO6', 'P3O10', 'O2', 'FeO4'],
       activity: ['Li', 'Na', 'H', 'Cu', 'Au'],
       threshold: { insoluble: 0.12, soluble: 0.84 },
       theme: 'dark' as const,
@@ -190,7 +191,7 @@ describe('Share Code Codec — SOL1 BigInt + CRC32', () => {
 
     for (const k of [kDefault, kEmpty, kFull]) {
       expect(k.length).toBe(VITAL_KEY_LENGTH);
-      expect(/^[0-9A-Z]{29}$/.test(k)).toBe(true);
+      expect(/^[0-9A-Z]{38}$/.test(k)).toBe(true);
     }
 
     // Identical vital data under a completely different visual config yields the exact same key
@@ -216,18 +217,20 @@ describe('Share Code Codec — SOL1 BigInt + CRC32', () => {
       ...def,
       theme: 'dark' as const,
       font: 'Georgia',
+      tableFontSize: 18,
       paperSize: 'A3' as const,
       orientation: 'portrait' as const,
       showFormulas: false,
     };
     const restored = decodeVitalDataKey(docxName, hostCfg);
-    expect(restored.metals).toEqual(['H1', 'Li1', 'Fe3', 'Cu2', 'UO2']);
-    expect(restored.anions).toEqual(['OH1', 'Cl1', 'SO4', 'O2']);
+    expect(restored.metals).toEqual(['H1', 'Li1', 'Fe3', 'Cu2', 'UO2', 'Fe6']);
+    expect(restored.anions).toEqual(['OH1', 'Cl1', 'SO4', 'S2O8', 'BrO4', 'IO6', 'P3O10', 'O2', 'FeO4']);
     expect(restored.activity).toEqual(['Li', 'Na', 'H', 'Cu', 'Au']);
     expect(restored.threshold).toEqual({ insoluble: 0.12, soluble: 0.84 });
     // Visual / UI properties MUST NOT be overwritten
     expect(restored.theme).toBe('dark');
     expect(restored.font).toBe('Georgia');
+    expect(restored.tableFontSize).toBe(18);
     expect(restored.paperSize).toBe('A3');
     expect(restored.orientation).toBe('portrait');
     expect(restored.showFormulas).toBe(false);
@@ -235,6 +238,49 @@ describe('Share Code Codec — SOL1 BigInt + CRC32', () => {
     // Corrupted vital key fails CRC-16 check
     const flippedChar = kFull[0] === 'A' ? 'B' : 'A';
     expect(() => decodeVitalDataKey(`${flippedChar}${kFull.slice(1)}`, hostCfg)).toThrow();
+  });
+
+  it('remains backwards-compatible with legacy 29-char v1 vital keys', () => {
+    // Build a valid v1 29-char key encoding version=1, Na1 (bit 3), Cl1 (bit 2), Li (bit 0), thresholds 0.25/0.75
+    const payload =
+      (1n << 128n) |
+      ((1n << 3n) << 72n) |
+      ((1n << 2n) << 41n) |
+      (1n << 14n) |
+      (25n << 7n) |
+      75n;
+    const payloadBytes = new Uint8Array(17);
+    let v = payload;
+    for (let i = 16; i >= 0; i -= 1) {
+      payloadBytes[i] = Number(v & 0xffn);
+      v >>= 8n;
+    }
+    let crc = 0xffff;
+    for (const byte of payloadBytes) {
+      crc ^= byte << 8;
+      for (let bit = 0; bit < 8; bit += 1) {
+        crc = (crc & 0x8000) !== 0 ? ((crc << 1) ^ 0x1021) & 0xffff : (crc << 1) & 0xffff;
+      }
+    }
+    crc &= 0xffff;
+    let state = (((crc ^ 0x9e37) & 0xffff) | 0x00010000) >>> 0;
+    let mask = 0n;
+    for (let i = 0; i < 5; i += 1) {
+      state ^= state << 13;
+      state ^= state >>> 17;
+      state ^= state << 5;
+      state >>>= 0;
+      mask = (mask << 32n) | BigInt(state);
+    }
+    mask &= (1n << 132n) - 1n;
+    const v1Key = (((payload ^ mask) << 16n) | BigInt(crc)).toString(36).toUpperCase().padStart(29, '0');
+
+    expect(extractVitalDataKey(`solubility-table-${v1Key}.pdf`)).toBe(v1Key);
+    const restored = decodeVitalDataKey(v1Key, createDefaultConfig());
+    expect(restored.metals).toEqual(['Na1']);
+    expect(restored.anions).toEqual(['Cl1']);
+    expect(restored.activity).toEqual(['Li']);
+    expect(restored.threshold).toEqual({ insoluble: 0.25, soluble: 0.75 });
   });
 });
 

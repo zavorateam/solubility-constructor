@@ -238,7 +238,7 @@ describe('App Component — Interactive Solubility Constructor', () => {
     fixture.detectChanges();
 
     expect(compiled.querySelector('.app-shell')?.getAttribute('data-theme')).toBe('dark');
-    expect(compiled.querySelector('.sheet-meta')?.textContent).toContain('A3 · книжная');
+    expect(compiled.querySelector('.sheet-meta')?.textContent).toContain('A3; книжная');
     const cell = compiled.querySelector('td.matrix-cell') as HTMLElement;
     expect(cell.style.backgroundColor).toBe('rgb(18, 52, 86)');
     expect(cell.style.color).toBe('rgb(255, 255, 255)');
@@ -528,16 +528,22 @@ describe('App Component — Interactive Solubility Constructor', () => {
     expect(toggleBtn.textContent).toContain('Свернуть');
   });
 
-  it('edits interval label font size, applies it to interval bars, and persists across reload and share codes', async () => {
+  it('edits interval label font size via unified slider, applies it to interval bars, and persists across reload and share codes', async () => {
     const fixture = TestBed.createComponent(App);
     const app = fixture.componentInstance;
     fixture.detectChanges();
     const compiled = fixture.nativeElement as HTMLElement;
 
-    const fontSelect = compiled.querySelector('#rule-font-size-select') as HTMLSelectElement;
-    expect(fontSelect).not.toBeNull();
+    const fontSlider = compiled.querySelector('#rule-font-size-input') as HTMLInputElement;
+    expect(fontSlider).not.toBeNull();
+    expect(fontSlider.type).toBe('range');
 
-    app.ruleEditorForm.controls.fontSize.setValue(14);
+    fontSlider.value = '14';
+    fontSlider.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+    expect(app.ruleFontSizeDraft()).toBe(14);
+    expect(compiled.querySelector('#rule-font-size-reset-btn')).not.toBeNull();
+
     app.saveRuleEdits();
     fixture.detectChanges();
 
@@ -666,9 +672,9 @@ describe('App Component — Interactive Solubility Constructor', () => {
     const docxFilename = app.getCurrentExportFilename('docx');
     const pdfFilename = app.getCurrentExportFilename('pdf');
     const csvFilename = app.getCurrentExportFilename('csv');
-    expect(/^solubility-table-[0-9A-Z]{29}\.docx$/.test(docxFilename)).toBe(true);
-    expect(/^solubility-table-[0-9A-Z]{29}\.pdf$/.test(pdfFilename)).toBe(true);
-    expect(/^solubility-table-[0-9A-Z]{29}\.csv$/.test(csvFilename)).toBe(true);
+    expect(/^solubility-table-[0-9A-Z]{38}\.docx$/.test(docxFilename)).toBe(true);
+    expect(/^solubility-table-[0-9A-Z]{38}\.pdf$/.test(pdfFilename)).toBe(true);
+    expect(/^solubility-table-[0-9A-Z]{38}\.csv$/.test(csvFilename)).toBe(true);
 
     // Switch host environment to different table + dark theme + Georgia font + A3 portrait
     app.applyFipiPreset();
@@ -700,5 +706,106 @@ describe('App Component — Interactive Solubility Constructor', () => {
     expect(app.fontId()).toBe('Georgia');
     expect(app.paperSize()).toBe('A3');
     expect(app.orientation()).toBe('portrait');
+  });
+
+  it('renders nomenclature and reference links, removes middle dots and 0-1 scale, and deduplicates non-P/M/N inspector text', () => {
+    const fixture = TestBed.createComponent(App);
+    const app = fixture.componentInstance;
+    app.clearAll();
+    app.addCationById('Ca2');
+    app.addCationById('Mn2');
+    app.addAnionById('P3');
+    app.addAnionById('SO3');
+    fixture.detectChanges();
+
+    const compiled = fixture.nativeElement as HTMLElement;
+    const triggers = Array.from(compiled.querySelectorAll('.cell-trigger')) as HTMLButtonElement[];
+
+    // Check matrix tooltips have zero middle dots and no 0-1 scale text
+    for (const btn of triggers) {
+      const title = btn.getAttribute('title') ?? '';
+      expect(title).not.toContain('·');
+      expect(title).not.toContain('0–1:');
+    }
+
+    // Click Ca3P2 (R status) -> no double dash, no "Шкала (0–1)", no "разлагается в воде (0 г", nomenclature & ref shown
+    triggers[0].click();
+    fixture.detectChanges();
+    const ca3p2Text = compiled.querySelector('.inspector-inline')?.textContent ?? '';
+    expect(ca3p2Text).not.toContain('·');
+    expect(ca3p2Text).not.toContain('Шкала (0–1)');
+    expect(ca3p2Text).not.toContain('— —');
+    expect(ca3p2Text).not.toContain('разлагается в воде');
+    expect(ca3p2Text).not.toContain('В водной среде разлагается');
+    expect(compiled.querySelector('.inspector-nomenclature')?.textContent?.trim()).toBe('фосфид кальция');
+    expect(compiled.querySelector('.inspector-ref-link')?.textContent).toContain('Phosphorus');
+
+    // Click MnSO3 (U status) -> no "нет достоверных сведений" duplication, shows Gmelin reference
+    triggers[3].click();
+    fixture.detectChanges();
+    const mnso3Text = compiled.querySelector('.inspector-inline')?.textContent ?? '';
+    expect(mnso3Text).not.toContain('·');
+    expect(mnso3Text).not.toContain('Шкала (0–1)');
+    expect(mnso3Text).not.toContain('нет достоверных сведений');
+    expect(mnso3Text).not.toContain('Нет достоверных сведений о существовании');
+    expect(compiled.querySelector('.inspector-nomenclature')?.textContent?.trim()).toBe('сульфит марганца(II)');
+    expect(compiled.querySelector('.inspector-ref-link')?.textContent).toContain('MnSO₃');
+  });
+
+  it('normalizes search across ё/е, й/и, and subscripts for cations and anions', () => {
+    const fixture = TestBed.createComponent(App);
+    const app = fixture.componentInstance;
+
+    app.anionSearch.set('йодид');
+    const iodideIds = app.groupedAnions().flatMap((g) => g.items.map((a) => a.id));
+    expect(iodideIds).toContain('I1');
+
+    app.anionSearch.set('пирофосфат');
+    const pyroIds = app.groupedAnions().flatMap((g) => g.items.map((a) => a.id));
+    expect(pyroIds).toContain('P2O7');
+
+    app.cationSearch.set('железо +6');
+    const fe6Ids = app.groupedCations().flatMap((g) => g.items.map((c) => c.id));
+    expect(fe6Ids).toContain('Fe6');
+  });
+
+  it('adjusts table font size via #table-font-size-input and enforces zero-fill monochrome contrast mode', () => {
+    const fixture = TestBed.createComponent(App);
+    const app = fixture.componentInstance;
+    app.clearAll();
+    app.addCationById('Ba2');
+    app.addAnionById('SO4');
+    fixture.detectChanges();
+
+    const compiled = fixture.nativeElement as HTMLElement;
+    const slider = compiled.querySelector('#table-font-size-input') as HTMLInputElement;
+    expect(slider).not.toBeNull();
+    slider.value = '17.5';
+    slider.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+
+    const sheetCard = compiled.querySelector('.sheet-card') as HTMLElement;
+    expect(app.tableFontSize()).toBe(17.5);
+    expect(sheetCard.style.getPropertyValue('--sheet-font-pt')).toBe('17.5');
+
+    app.setTheme('contrast');
+    fixture.detectChanges();
+
+    expect(sheetCard.classList.contains('is-contrast-sheet')).toBe(true);
+    const cell = compiled.querySelector('td.matrix-cell') as HTMLElement;
+    expect(cell.style.backgroundColor).toBe('rgb(255, 255, 255)');
+    expect(cell.style.color).toBe('rgb(0, 0, 0)');
+    expect(app.legendBg('N')).toBe('#ffffff');
+    expect(app.legendInk('N')).toBe('#000000');
+    expect(compiled.querySelector('.legend-contrast-grid')).not.toBeNull();
+    expect(compiled.querySelector('.legend-contrast-grid')?.textContent).toContain('«Р» – растворяется');
+
+    app.densityMode.set('compact');
+    app.showFormulas.set(false);
+    fixture.detectChanges();
+    const matrix = compiled.querySelector('table.solubility-matrix') as HTMLElement;
+    expect(matrix.classList.contains('density-compact')).toBe(true);
+    expect(matrix.classList.contains('no-formulas')).toBe(true);
+    expect(compiled.querySelector('.cell-mark')?.textContent?.trim()).toBe('Н');
   });
 });

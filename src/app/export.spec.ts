@@ -180,4 +180,31 @@ describe('Export Builders — Word (.docx), PDF (.pdf) & CSV (.csv)', () => {
     const pdfText = new TextDecoder().decode(multiPdf);
     expect(pdfText).toContain('/Count 2');
   });
+
+  it('renders contrast theme in Word (.docx) with zero header/cell shading and scales font sizes with tableFontSize', async () => {
+    const { getThemeDefinition } = await import('./chemistry');
+    const base = buildSampleExportInput();
+    const contrastInput: ExportSheetInput = {
+      ...base,
+      theme: getThemeDefinition('contrast'),
+      rows: base.rows.map((row) => ({
+        ...row,
+        cells: row.cells.map((cell) => ({ ...cell, bgColor: '#FBEAE7', textColor: '#123456' })),
+      })),
+    };
+    const contrastDocx = new TextDecoder().decode(buildDocxBytes(contrastInput));
+    expect(contrastDocx).not.toContain('E6E6E6');
+    expect(contrastDocx).not.toContain('FBEAE7');
+    expect(contrastDocx).toContain('w:fill="FFFFFF"');
+
+    const defaultDocx = new TextDecoder().decode(buildDocxBytes({ ...base, tableFontSize: 13 }));
+    const largeDocx = new TextDecoder().decode(buildDocxBytes({ ...base, tableFontSize: 18 }));
+    const compactDocx = new TextDecoder().decode(
+      buildDocxBytes({ ...base, tableFontSize: 13, densityMode: 'compact', showFormulas: false }),
+    );
+    expect(defaultDocx).toContain('w:sz w:val="20"');
+    expect(largeDocx).toContain('w:sz w:val="28"');
+    expect(compactDocx).toContain('w:trHeight w:val="180"');
+    expect(contrastDocx).toContain('<w:b/>');
+  });
 });
