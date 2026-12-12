@@ -391,6 +391,9 @@ export interface SolubilityResolution {
   /** 0..1 display coordinate from a sourced measurement; never a chemistry status threshold. */
   readonly normalizedSolubility: number | null;
   readonly concreteSolubility: string | null;
+  /** Colour of the aqueous solution for the exact compound pair, not the solid salt. */
+  readonly solutionColor: string | null;
+  readonly solutionAppearanceNote: string | null;
   readonly precipitateColor: string | null;
   readonly precipitateNote: string | null;
   readonly productFormula: string | null;
@@ -1229,7 +1232,8 @@ const SOLUBILITY_EXCEPTIONS: Readonly<Record<string, ExceptionEntry>> = {
 };
 
 interface PrecipitateInfo {
-  readonly color: string;
+  /** Omit for hydrolysis/decomposition notes whose source solid is not an aqueous precipitate. */
+  readonly color?: string;
   readonly note: string;
   readonly productFormula?: string;
 }
@@ -1249,18 +1253,18 @@ export const PRECIPITATES: Readonly<Record<string, PrecipitateInfo>> = {
   'Pb2|SO4': { color: '#F5F4EF', note: 'PbSO₄; белый осадок' },
   'Ag1|SO4': { color: '#F5F4EF', note: 'Ag₂SO₄; белый осадок' },
   'Cu2|OH1': { color: '#8AC8E3', note: 'Cu(OH)₂; голубой студенистый осадок' },
-  'Fe2|OH1': { color: '#A8BD91', note: 'Fe(OH)₂; бледно-зелёный осадок (буреет на воздухе)' },
+  'Fe2|OH1': { color: '#F5F4EF', note: 'Fe(OH)₂; свежий осадок белый, на воздухе быстро зеленеет (образуется зелёная ржавчина), затем постепенно буреет' },
   'Fe3|OH1': { color: '#9C5937', note: 'Fe(OH)₃; красно-бурый осадок' },
   'Cr3|OH1': { color: '#839A74', note: 'Cr(OH)₃; серо-зелёный осадок' },
   'Ni2|OH1': { color: '#86A477', note: 'Ni(OH)₂; зелёный осадок' },
-  'Co2|OH1': { color: '#D69AB1', note: 'Co(OH)₂; розовый осадок' },
+  'Co2|OH1': { color: '#6D9FC8', note: 'Co(OH)₂; при низкой температуре образуется синяя форма; при осаждении при 55–70 °C частичное окисление даёт розовую форму' },
   'Al3|OH1': { color: '#F5F4EF', note: 'Al(OH)₃; белый студенистый осадок' },
   'Zn2|OH1': { color: '#F5F4EF', note: 'Zn(OH)₂; белый студенистый осадок' },
   'Mg2|OH1': { color: '#F5F4EF', note: 'Mg(OH)₂; белый осадок' },
   'Ag1|OH1': { color: '#75432C', note: 'Ag₂O; тёмно-бурый продукт разложения AgOH', productFormula: 'Ag₂O' },
   'Hg2|OH1': { color: '#C7A83C', note: 'HgO; жёлтый оксид ртути(II)', productFormula: 'HgO' },
   'Fe3|CO3': { color: '#9C5937', note: 'Fe(OH)₃; красно-бурый продукт гидролиза', productFormula: 'Fe(OH)₃' },
-  'Cu2|CO3': { color: '#789A69', note: '(CuOH)₂CO₃; голубовато-зелёный основной карбонат меди' },
+  'Cu2|CO3': { color: '#A9CCE0', note: '(CuOH)₂CO₃; свежий основной карбонат меди — бледно-голубой осадок, со временем зеленеет (малахитовая фаза)' },
   'Fe2|CO3': { color: '#B8C9A4', note: 'FeCO₃; бледно-зелёный осадок' },
   'Mn2|CO3': { color: '#DFD1C1', note: 'MnCO₃; бледно-розовый осадок' },
   'Ag1|CO3': { color: '#E8DFA3', note: 'Ag₂CO₃; бледно-жёлтый осадок' },
@@ -1293,26 +1297,26 @@ export const PRECIPITATES: Readonly<Record<string, PrecipitateInfo>> = {
   'Hg1|I1': { color: '#9DA159', note: 'Hg₂I₂; жёлто-зелёный осадок' },
   'Tl1|I1': { color: '#E8C538', note: 'TlI; жёлтый осадок' },
   'UO2|OH1': { color: '#E8D246', note: 'UO₂(OH)₂; жёлтый осадок' },
-  'Li1|Hminus': { color: '#F5F4EF', note: 'LiH; разлагается водой с выделением H₂', productFormula: 'H₂' },
-  'Na1|Hminus': { color: '#F5F4EF', note: 'NaH; бурно разлагается водой с выделением H₂', productFormula: 'H₂' },
-  'K1|Hminus': { color: '#F5F4EF', note: 'KH; бурно разлагается водой с выделением H₂', productFormula: 'H₂' },
-  'Ca2|Hminus': { color: '#F5F4EF', note: 'CaH₂ (гидролит); разлагается водой с выделением H₂', productFormula: 'H₂' },
-  'Ba2|Hminus': { color: '#F5F4EF', note: 'BaH₂; разлагается водой с выделением H₂', productFormula: 'H₂' },
-  'Al3|Hminus': { color: '#F5F4EF', note: 'AlH₃; бурно разлагается водой с выделением H₂', productFormula: 'H₂' },
-  'Li1|N3': { color: '#B32A2A', note: 'Li₃N; гидролизуется водой с выделением NH₃', productFormula: 'NH₃' },
-  'Na1|N3': { color: '#F5F4EF', note: 'Na₃N; гидролизуется водой с выделением NH₃', productFormula: 'NH₃' },
-  'Mg2|N3': { color: '#E8E4D9', note: 'Mg₃N₂; гидролизуется водой с выделением NH₃', productFormula: 'NH₃' },
-  'Ca2|N3': { color: '#994433', note: 'Ca₃N₂; гидролизуется водой с выделением NH₃', productFormula: 'NH₃' },
-  'Al3|N3': { color: '#F5F4EF', note: 'AlN; гидролизуется влагой/горячей водой до Al(OH)₃ и NH₃', productFormula: 'NH₃' },
-  'Ca2|C2_carbide': { color: '#777777', note: 'CaC₂; гидролиз с выделением ацетилена C₂H₂', productFormula: 'C₂H₂' },
-  'Ca2|P3': { color: '#777777', note: 'Ca₃P₂; гидролизуется водой с выделением фосфина PH₃↑', productFormula: 'PH₃' },
-  'Al3|P3': { color: '#A09D94', note: 'AlP (фостоксин); гидролизуется водой с выделением фосфина PH₃↑', productFormula: 'PH₃' },
-  'Mg2|P3': { color: '#E8E4D9', note: 'Mg₃P₂; гидролиз с выделением фосфина PH₃↑', productFormula: 'PH₃' },
-  'Zn2|P3': { color: '#555555', note: 'Zn₃P₂ (родентицид); разлагается влагой с выделением фосфина PH₃↑', productFormula: 'PH₃' },
-  'Na1|P3': { color: '#F5F4EF', note: 'Na₃P; бурно разлагается водой с выделением фосфина PH₃↑', productFormula: 'PH₃' },
-  'K1|P3': { color: '#F5F4EF', note: 'K₃P; бурно разлагается водой с выделением фосфина PH₃↑', productFormula: 'PH₃' },
-  'Li1|P3': { color: '#F5F4EF', note: 'Li₃P; бурно разлагается водой с выделением фосфина PH₃↑', productFormula: 'PH₃' },
-  'Ba2|P3': { color: '#F5F4EF', note: 'Ba₃P₂; разлагается водой с выделением фосфина PH₃↑', productFormula: 'PH₃' },
+  'Li1|Hminus': { note: 'LiH; твёрдый гидрид реагирует с водой с выделением H₂', productFormula: 'H₂' },
+  'Na1|Hminus': { note: 'NaH; твёрдый гидрид бурно реагирует с водой с выделением H₂', productFormula: 'H₂' },
+  'K1|Hminus': { note: 'KH; твёрдый гидрид бурно реагирует с водой с выделением H₂', productFormula: 'H₂' },
+  'Ca2|Hminus': { note: 'CaH₂ (гидролит); твёрдый гидрид реагирует с водой с выделением H₂', productFormula: 'H₂' },
+  'Ba2|Hminus': { note: 'BaH₂; твёрдый гидрид реагирует с водой с выделением H₂', productFormula: 'H₂' },
+  'Al3|Hminus': { note: 'AlH₃; твёрдый гидрид реагирует с водой с выделением H₂', productFormula: 'H₂' },
+  'Li1|N3': { note: 'Li₃N; твёрдый нитрид гидролизуется водой с выделением NH₃', productFormula: 'NH₃' },
+  'Na1|N3': { note: 'Na₃N; твёрдый нитрид гидролизуется водой с выделением NH₃', productFormula: 'NH₃' },
+  'Mg2|N3': { note: 'Mg₃N₂; твёрдый нитрид гидролизуется водой с выделением NH₃', productFormula: 'NH₃' },
+  'Ca2|N3': { note: 'Ca₃N₂; твёрдый нитрид гидролизуется водой с выделением NH₃', productFormula: 'NH₃' },
+  'Al3|N3': { note: 'AlN; твёрдый нитрид гидролизуется влагой/горячей водой до Al(OH)₃ и NH₃', productFormula: 'NH₃' },
+  'Ca2|C2_carbide': { note: 'CaC₂; твёрдый карбид реагирует с водой с выделением ацетилена C₂H₂', productFormula: 'C₂H₂' },
+  'Ca2|P3': { note: 'Ca₃P₂; твёрдый фосфид гидролизуется водой с выделением фосфина PH₃↑', productFormula: 'PH₃' },
+  'Al3|P3': { note: 'AlP (фостоксин); твёрдый фосфид гидролизуется водой с выделением фосфина PH₃↑', productFormula: 'PH₃' },
+  'Mg2|P3': { note: 'Mg₃P₂; твёрдый фосфид гидролизуется водой с выделением фосфина PH₃↑', productFormula: 'PH₃' },
+  'Zn2|P3': { note: 'Zn₃P₂; твёрдый фосфид разлагается влагой с выделением фосфина PH₃↑', productFormula: 'PH₃' },
+  'Na1|P3': { note: 'Na₃P; твёрдый фосфид бурно реагирует с водой с выделением фосфина PH₃↑', productFormula: 'PH₃' },
+  'K1|P3': { note: 'K₃P; твёрдый фосфид бурно реагирует с водой с выделением фосфина PH₃↑', productFormula: 'PH₃' },
+  'Li1|P3': { note: 'Li₃P; твёрдый фосфид бурно реагирует с водой с выделением фосфина PH₃↑', productFormula: 'PH₃' },
+  'Ba2|P3': { note: 'Ba₃P₂; твёрдый фосфид реагирует с водой с выделением фосфина PH₃↑', productFormula: 'PH₃' },
   'Ag1|N3_azide': { color: '#F5F4EF', note: 'AgN₃; белый творожистый осадок азида серебра' },
   'Pb2|N3_azide': { color: '#F5F4EF', note: 'Pb(N₃)₂; белый кристаллический осадок азида свинца' },
   'Cu2|N3_azide': { color: '#4B2E1E', note: 'Cu(N₃)₂; тёмно-коричневый осадок азида меди(II)' },
@@ -1328,20 +1332,33 @@ export const PRECIPITATES: Readonly<Record<string, PrecipitateInfo>> = {
   'Zn2|Se2': { color: '#E8D44D', note: 'ZnSe; жёлтый осадок селенида цинка' },
   'Pb2|Te2': { color: '#2B2B2B', note: 'PbTe; серый осадок теллурида свинца' },
   'Bi3|Te2': { color: '#2B2B2B', note: 'Bi₂Te₃; серо-чёрный осадок теллурида висмута' },
-  'H1|FeO4': { color: '#993344', note: 'H₂FeO₄; неустойчива в кислой среде, быстро разлагается с выделением O₂↑', productFormula: 'O₂' },
+  'H1|FeO4': { note: 'H₂FeO₄; неустойчива в кислой среде, быстро разлагается с выделением O₂↑', productFormula: 'O₂' },
   'Ba2|FeO4': { color: '#883333', note: 'BaFeO₄; красно-бурый осадок феррата бария (нерастворим в воде)' },
   'Ag1|FeO4': { color: '#442222', note: 'Ag₂FeO₄; тёмно-коричневый осадок феррата серебра' },
   'Pb2|FeO4': { color: '#553333', note: 'PbFeO₄; тёмно-красный осадок феррата свинца' },
   'Fe2|FeO4': { color: '#884433', note: 'Fe[FeO₄]; окислительно-восстановительный распад до Fe(OH)₃', productFormula: 'Fe(OH)₃' },
-  'H1|S2O7': { color: '#F5F4EF', note: 'H₂S₂O₇ (олеум); энергично гидролизуется водой до H₂SO₄', productFormula: 'H₂SO₄' },
-  'K1|S2O7': { color: '#F5F4EF', note: 'K₂S₂O₇; гидролизуется водой до KHSO₄', productFormula: 'KHSO₄' },
-  'Na1|S2O7': { color: '#F5F4EF', note: 'Na₂S₂O₇; гидролизуется водой до NaHSO₄', productFormula: 'NaHSO₄' },
-  'H1|S2O4': { color: '#E8E4D9', note: 'H₂S₂O₄; диспропорционирует в воде до H₂S₂O₃ и SO₂↑', productFormula: 'SO₂' },
-  'H1|IO1': { color: '#995522', note: 'HIO; быстро диспропорционирует до HIO₃ и I₂', productFormula: 'I₂' },
+  'H1|S2O7': { note: 'H₂S₂O₇ (олеум); энергично гидролизуется водой до H₂SO₄', productFormula: 'H₂SO₄' },
+  'K1|S2O7': { note: 'K₂S₂O₇; гидролизуется водой до KHSO₄', productFormula: 'KHSO₄' },
+  'Na1|S2O7': { note: 'Na₂S₂O₇; гидролизуется водой до NaHSO₄', productFormula: 'NaHSO₄' },
+  'H1|S2O4': { note: 'H₂S₂O₄; диспропорционирует в воде до H₂S₂O₃ и SO₂↑', productFormula: 'SO₂' },
+  'H1|IO1': { note: 'HIO; быстро диспропорционирует до HIO₃ и I₂', productFormula: 'I₂' },
   'Ag1|IO6': { color: '#3B2818', note: 'Ag₅IO₆; тёмно-коричневый (почти чёрный) осадок' },
   'Ag1|P2O7': { color: '#F5F4EF', note: 'Ag₄P₂O₇; белый осадок пирофосфата серебра' },
   'Cu2|P2O7': { color: '#90C3D4', note: 'Cu₂P₂O₇; бледно-голубой осадок пирофосфата меди(II)' },
   'Ba2|P2O7': { color: '#F5F4EF', note: 'Ba₂P₂O₇; белый кристаллический осадок' },
+};
+
+interface SolutionAppearanceInfo {
+  readonly color: string;
+  readonly note: string;
+}
+
+/** Aqueous appearance is independent from both dry-solid and precipitate colour. */
+export const SOLUTION_APPEARANCES: Readonly<Record<string, SolutionAppearanceInfo>> = {
+  'Cu2|SO4': {
+    color: '#55A3D2',
+    note: 'Водный раствор сульфата меди(II) голубой: окраска обусловлена гидратированными катионами Cu²⁺. Не путать с цветом твёрдой безводной соли или кристаллогидрата.',
+  },
 };
 
 export const TRIVIAL_NAMES: Readonly<Record<string, string>> = {
@@ -1358,16 +1375,16 @@ export const TRIVIAL_NAMES: Readonly<Record<string, string>> = {
   'Ca2|NO3': 'кальциевая (норвежская) селитра',
   'NH4|NO3': 'аммиачная селитра',
   'NH4|Cl1': 'нашатырь',
-  'NH4|OH1': 'нашатырный спирт (водный аммиак)',
-  'NH4|HCO3': 'углеаммонийная соль',
+  'NH4|OH1': 'аммиачная вода (водный раствор NH₃; условная учебная запись NH₄OH)',
+  'NH4|HCO3': 'гидрокарбонат аммония (не смешивать с многокомпонентными углеаммонийными солями)',
   'NH4|Cr2O7': 'хромпик аммонийный',
   'K1|Cr2O7': 'хромпик калиевый',
   'K1|MnO4': 'марганцовка',
   'K1|ClO3': 'бертолетова соль',
   'Na1|SO4': 'тенардит (безводный сульфат натрия)',
-  'Na1|SiO3': 'растворимое стекло (силикатный клей)',
-  'K1|SiO3': 'жидкое калийное стекло',
-  'Na1|S2O3': 'гипосульфит (антихлор)',
+  'Na1|SiO3': 'метасиликат натрия; «растворимое стекло» — водный раствор силикатов переменного состава',
+  'K1|SiO3': 'метасиликат калия; «жидкое стекло» — водный раствор силикатов переменного состава',
+  'Na1|S2O3': 'тиосульфат натрия; устаревшее название «гипосульфит» (антихлор)',
   'Na1|S2O5': 'пиросульфит натрия (пищевая добавка E223)',
   'H1|S2O7': 'пиросерная (дисерная) кислота, компонент олеума',
   'H1|SO5': 'кислота Каро (пероксомоносерная кислота)',
@@ -1380,26 +1397,25 @@ export const TRIVIAL_NAMES: Readonly<Record<string, string>> = {
   'H1|P2O7': 'пирофосфорная кислота',
   'H1|IO6': 'ортоиодная кислота',
   'Na1|P3O10': 'триполифосфат натрия (STPP)',
-  'Na1|PO3_meta': 'гексаметафосфат натрия (соль Грэма)',
+  'Na1|PO3_meta': 'соль Грэма — стекловидный полифосфат натрия переменной длины цепи, (NaPO₃)ₓ',
   'Ca2|O2': 'негашёная известь (кипелка)',
-  'Ca2|OH1': 'гашёная известь (пушонка, известковое молоко)',
-  'Ca2|CO3': 'мел, мрамор, известняк',
+  'Ca2|OH1': 'гашёная известь (пушонка); известковое молоко — водная суспензия Ca(OH)₂',
+  'Ca2|CO3': 'мел, мрамор, известняк (разные природные формы CaCO₃)',
   'Ca2|SO4': 'ангидрит (безводный сульфат кальция)',
-  'Ca2|PO4': 'фосфорит, костяная мука',
+  'Ca2|PO4': 'фосфат кальция (формальная запись; не отождествлять с фосфоритом или костной мукой как природным материалом)',
   'Ca2|F1': 'плавиковый шпат (флюорит)',
   'Ba2|SO4': 'барит (тяжёлый шпат)',
   'Ba2|OH1': 'баритовая вода',
-  'Mg2|OH1': 'магнезиальное молоко',
-  'Mg2|SO4': 'безводный сульфат магния',
+  'Mg2|OH1': 'гидроксид магния; «магнезиальное молоко» — его водная суспензия',
   'Mg2|CO3': 'магнезит',
   'Mg2|O2': 'жжёная магнезия',
   'Al3|O2': 'корунд (глинозём)',
-  'Cu2|SO4': 'медный купорос — пентагидрат CuSO₄·5H₂O; в матрице указан безводный CuSO₄',
+  'Cu2|SO4': 'медный купорос — CuSO₄·5H₂O (пентагидрат); матричная формула CuSO₄ обозначает безводную соль',
   'Fe2|SO4': 'безводный сульфат железа(II)',
   'Zn2|SO4': 'безводный сульфат цинка',
   'Co2|SO4': 'сульфат кобальта(II)',
   'Ni2|SO4': 'сульфат никеля(II)',
-  'Cu2|CO3': 'малахит (основной карбонат)',
+  'Cu2|CO3': 'карбонат меди(II) (формальная пара Cu²⁺/CO₃²⁻; не малахит Cu₂CO₃(OH)₂)',
   'Fe2|CO3': 'сидерит (железный шпат)',
   'Zn2|S2': 'цинковая обманка (сфалерит)',
   'Zn2|O2': 'цинковые белила',
@@ -1416,7 +1432,7 @@ export const TRIVIAL_NAMES: Readonly<Record<string, string>> = {
   'Sn4|S2': 'муссивное золото',
   'H1|Cl1': 'соляная кислота',
   'H1|NO3': 'азотная кислота («крепкая водка»)',
-  'H1|SO4': 'серная кислота (купоросное масло)',
+  'H1|SO4': 'серная кислота; «купоросное масло» — историческое название концентрированной кислоты',
   'H1|F1': 'плавиковая кислота',
   'H1|CH3COO': 'уксусная кислота (ледяная)',
   'H1|CN1': 'синильная кислота',
@@ -1427,7 +1443,7 @@ export const TRIVIAL_NAMES: Readonly<Record<string, string>> = {
   'Na1|Hminus': 'гидрид натрия',
   'Ca2|Hminus': 'гидролит (гидрид кальция)',
   'Li1|Hminus': 'гидрид лития',
-  'H1|N3': 'аммиак (водный раствор)',
+  'H1|N3': 'аммиак NH₃; аммиачная вода — его водный раствор',
   'Ca2|P3': 'фосфид кальция (источник фосфина)',
   'Zn2|P3': 'фосфид цинка (родентицид)',
   'Al3|P3': 'фосфид алюминия (фостоксин)',
@@ -1445,19 +1461,53 @@ export const TRIVIAL_NAMES: Readonly<Record<string, string>> = {
   'Na1|N3_azide': 'азид натрия',
   'Pb2|N3_azide': 'азид свинца (инициирующее ВВ)',
   'Ag1|N3_azide': 'азид серебра',
-  'Na1|ClO1': 'жавелевая вода (гипохлорит натрия)',
-  'Ca2|ClO1': 'хлорная (белильная) известь',
-  'K1|ClO1': 'лабарракова вода',
+  'Na1|ClO1': 'гипохлорит натрия; современная жавелева вода — водный раствор, состав которого зависит от продукта',
+  'Ca2|ClO1': 'гипохлорит кальция; не смешивать с хлорной известью как технической смесью солей активного хлора',
+  'K1|ClO1': 'гипохлорит калия (историческая жавелева вода; не лабарракова вода)',
   'Na1|AlO2': 'алюминат натрия',
   'H1|IO3': 'иодноватая кислота',
   'H1|BrO3': 'бромноватая кислота',
   'H1|ClO1': 'хлорноватистая кислота',
   'H1|Se2': 'селеноводородная вода',
   'H1|Te2': 'теллуроводородная вода',
-  'K1|FeO4': 'феррат калия (сильный экологически чистый окислитель)',
+  'K1|FeO4': 'феррат калия (сильный окислитель)',
   'Na1|FeO4': 'феррат натрия',
   'Ba2|FeO4': 'феррат бария',
 };
+
+export interface TrivialNameReferenceEntry {
+  readonly id: string;
+  readonly formula: string;
+  readonly trivialName: string;
+  readonly cationName: string;
+  readonly anionName: string;
+}
+
+/**
+ * Returns built-in familiar names with their generated matrix formula. The
+ * note remains an alias, not proof that the matrix formula and a mineral,
+ * hydrate, commercial mixture or aqueous preparation are the same phase.
+ */
+export function getTrivialNameReferences(): readonly TrivialNameReferenceEntry[] {
+  return Object.entries(TRIVIAL_NAMES)
+    .flatMap(([id, trivialName]) => {
+      const [cationId, anionId] = id.split('|');
+      const cation = getCationById(cationId);
+      const anion = getAnionById(anionId);
+      const formula = buildCompoundFormula(cation, anion);
+      if (!formula.isValid || !cation || !anion) {
+        return [];
+      }
+      return [{
+        id,
+        formula: formula.plainText,
+        trivialName,
+        cationName: cation.name,
+        anionName: anion.name,
+      }];
+    })
+    .sort((a, b) => a.trivialName.localeCompare(b.trivialName, 'ru'));
+}
 
 export const STATUS_META: Readonly<Record<SolubilityStatus, { mark: string; label: string; description: string }>> = {
   P: { mark: 'Р', label: 'Растворимо', description: 'Растворяется: более 1 г на 100 г H₂O' },
@@ -2588,6 +2638,8 @@ export function resolveSolubility(
       source: 'Недостаточно данных для определения',
       normalizedSolubility: null,
       concreteSolubility: null,
+      solutionColor: null,
+      solutionAppearanceNote: null,
       precipitateColor: null,
       precipitateNote: null,
       productFormula: null,
@@ -2614,6 +2666,8 @@ export function resolveSolubility(
       source: 'Ограничение области применимости вида',
       normalizedSolubility: null,
       concreteSolubility: null,
+      solutionColor: null,
+      solutionAppearanceNote: null,
       precipitateColor: null,
       precipitateNote: null,
       productFormula: null,
@@ -2632,6 +2686,7 @@ export function resolveSolubility(
   void normalizeThresholds(thresholds);
   const key = `${cation.id}|${anion.id}`;
   const precip = PRECIPITATES[key] ?? null;
+  const solutionAppearance = SOLUTION_APPEARANCES[key] ?? null;
   const customStatus: EditableStatus | null = isEditableStatus(override?.status) ? override.status : null;
   const customColor = isHexColor(override?.color) ? override.color.toUpperCase() : null;
   const customProduct = override?.product?.trim() || null;
@@ -2670,6 +2725,8 @@ export function resolveSolubility(
       source: resolved.source,
       normalizedSolubility: quant.normalizedSolubility,
       concreteSolubility: quant.concreteSolubility,
+      solutionColor: solutionAppearance?.color ?? null,
+      solutionAppearanceNote: solutionAppearance?.note ?? null,
       precipitateColor: (resolved.status === 'U' || resolved.status === 'W') && !precip ? customColor : effectiveColor,
       precipitateNote: defaultPrecipNote,
       productFormula: defaultProduct,

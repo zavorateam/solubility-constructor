@@ -41,6 +41,7 @@ import {
   getFontOption,
   getMaxRuleLevel,
   getThemeDefinition,
+  getTrivialNameReferences,
   INTERFACE_RADIUS_MAX,
   INTERFACE_RADIUS_MIN,
   isEditableStatus,
@@ -80,8 +81,10 @@ import {
   type SolubilityThresholds,
   type SpecialCationSpecies,
   type StatusBackgroundMap,
+  type TrivialNameReferenceEntry,
   type ThemeId,
 } from './chemistry';
+import { APPEARANCE_REFERENCES, type AppearanceReference } from './chemistry-domain/appearance-catalog';
 import {
   buildCsvBytes,
   buildDocxBytes,
@@ -178,6 +181,7 @@ function buildCellContextText(cell: MatrixCellView): string {
       : null,
     cell.solubility.productFormula ? `Продукт: ${cell.solubility.productFormula}` : null,
     cell.solubility.decompositionConditions ? `Условия: ${cell.solubility.decompositionConditions}` : null,
+    cell.solubility.solutionAppearanceNote,
     cell.solubility.precipitateNote,
   ];
   return [...new Set(parts.map((part) => part?.trim()).filter((part): part is string => Boolean(part)))].join('; ');
@@ -769,7 +773,7 @@ const CELL_STATUS_CHOICES: readonly {
               Найдено матричных катионов: {{ filteredCationCount() }}.
               Выбрано катионов для матрицы: {{ selectedCations().length }}.
               Найдено справочных записей:
-              {{ filteredSpecialCationSpecies().length + filteredFormalOxidationStates().length + (showPhosphoniumReference() ? 1 : 0) + filteredSolidCompoundSpecies().length + filteredNeutralCompoundSpecies().length + filteredSolidPhaseReferences().length }}
+              {{ filteredSpecialCationSpecies().length + filteredFormalOxidationStates().length + (showPhosphoniumReference() ? 1 : 0) + filteredSolidCompoundSpecies().length + filteredNeutralCompoundSpecies().length + filteredSolidPhaseReferences().length + filteredTrivialNameReferences().length + filteredAppearanceReferences().length }}
             </p>
 
             <div class="selected-header">
@@ -1337,7 +1341,7 @@ const CELL_STATUS_CHOICES: readonly {
                 [checked]="showPrecipitateColors()"
                 (change)="onTogglePrecipitateColors($event)"
               />
-              <span>Цвета известных осадков</span>
+              <span>Цвета водных растворов и осадков</span>
             </label>
 
             <label class="checkbox-row">
@@ -1743,9 +1747,19 @@ const CELL_STATUS_CHOICES: readonly {
                     }
                     <div class="inspector-source">
                       <span>Источник: {{ detail.solubility.source }}</span>
+                      @if (detail.solubility.solutionAppearanceNote) {
+                        <span class="inspector-precipitate">
+                          @if (detail.solubility.solutionColor) {
+                            <span class="swatch-inline" [style.background-color]="detail.solubility.solutionColor"></span>
+                          }
+                          <span>{{ detail.solubility.solutionAppearanceNote }}</span>
+                        </span>
+                      }
                       @if (detail.solubility.precipitateNote) {
                         <span class="inspector-precipitate">
-                          <span class="swatch-inline" [style.background-color]="detail.solubility.precipitateColor ?? 'transparent'"></span>
+                          @if (detail.solubility.precipitateColor) {
+                            <span class="swatch-inline" [style.background-color]="detail.solubility.precipitateColor"></span>
+                          }
                           <span>{{ detail.solubility.precipitateNote }}</span>
                         </span>
                       } @else if (detail.hasOverride && detail.solubility.precipitateColor) {
@@ -1911,6 +1925,14 @@ const CELL_STATUS_CHOICES: readonly {
                               @if (cell.hasOverride) {
                                 <span class="cell-override-dot" aria-hidden="true"></span>
                               }
+                              @if (showPrecipitateColors() && cell.solubility.solutionColor) {
+                                <span
+                                  class="cell-solution-color-dot"
+                                  [style.background-color]="cell.solubility.solutionColor"
+                                  [attr.title]="cell.solubility.solutionAppearanceNote"
+                                  aria-hidden="true"
+                                ></span>
+                              }
                               <span class="cell-mark">{{ cell.solubility.mark }}</span>
                               @if (showFormulas() && cell.solubility.status !== 'W') {
                                 <span class="cell-formula">
@@ -2045,7 +2067,7 @@ const CELL_STATUS_CHOICES: readonly {
       <details class="reference-area" (toggle)="onReferenceAreaToggle($event)">
         <summary class="reference-area-summary">
           <strong>Справочные материалы</strong>
-          <span>Катионные частицы, степени окисления, соединения и твёрдые фазы</span>
+          <span>Частицы, соединения, твёрдые фазы, тривиальные названия и окраска веществ</span>
         </summary>
         @if (referenceAreaOpen()) {
         <div class="reference-area-content">
@@ -2215,6 +2237,55 @@ const CELL_STATUS_CHOICES: readonly {
                           Дополнительный источник (открывается в новой вкладке)
                         </a>
                       }
+                    </div>
+                  </article>
+                }
+              </section>
+            }
+            @if (filteredTrivialNameReferences().length > 0) {
+              <section class="cation-reference-section" aria-labelledby="trivial-name-reference-heading">
+                <h3 id="trivial-name-reference-heading" class="selected-label">Тривиальные и распространённые названия</h3>
+                <p class="empty-filter-note">
+                  Названия приведены как поисковые соответствия к формальным парам катион/анион.
+                  Они не доказывают, что минеральное название, кристаллогидрат, раствор или техническая смесь
+                  имеют ту же формулу и фазу, что и матричная пара. Такие различия отмечены в самой записи.
+                </p>
+                @for (entry of filteredTrivialNameReferences(); track entry.id) {
+                  <article class="cation-reference-card">
+                    <div class="cation-reference-card-info">
+                      <strong>{{ entry.trivialName }}</strong>
+                      <span>Формула матричной пары: {{ entry.formula }}</span>
+                      <span>Ионная пара: {{ entry.cationName }} + {{ entry.anionName }}</span>
+                    </div>
+                  </article>
+                }
+              </section>
+            }
+            @if (filteredAppearanceReferences().length > 0) {
+              <section class="cation-reference-section" aria-labelledby="appearance-reference-heading">
+                <h3 id="appearance-reference-heading" class="selected-label">Окраска веществ, растворов и осадков</h3>
+                <p class="empty-filter-note">
+                  Цвет указан для конкретной формы и среды. Цвет раствора, свежего осадка,
+                  состарившегося осадка и кристаллогидрата не переносится автоматически на безводную соль.
+                  Цветовые плашки — приблизительные экранные образцы, не результат колориметрии.
+                </p>
+                @for (entry of filteredAppearanceReferences(); track entry.id) {
+                  <article class="cation-reference-card appearance-reference-card">
+                    <span
+                      class="appearance-reference-swatch"
+                      [style.background-color]="entry.swatchHex"
+                      role="img"
+                      [attr.aria-label]="'Условный образец цвета: ' + entry.appearance"
+                    ></span>
+                    <div class="cation-reference-card-info">
+                      <strong>{{ entry.formula }} — {{ entry.name }}</strong>
+                      <span>{{ entry.kind === 'solid' ? 'Твёрдое вещество' : entry.kind === 'aqueous-solution' ? 'Водный раствор' : 'Осадок' }}; форма: {{ entry.form }}</span>
+                      <span>Окраска: {{ entry.appearance }}</span>
+                      <span>{{ entry.note }}</span>
+                      <a [href]="entry.sourceUrl" target="_blank" rel="noopener noreferrer"
+                        [attr.aria-label]="'Источник для ' + entry.name + ' (открывается в новой вкладке)'">
+                        Источник: {{ entry.sourceTitle }} (открывается в новой вкладке)
+                      </a>
                     </div>
                   </article>
                 }
@@ -3301,6 +3372,30 @@ export class App {
     const query = this.cationSearch();
     return SOLID_PHASE_REFERENCES.filter((phase) => this.matchesSearchFields(query, [
       phase.id, phase.formula, phase.name, phase.parentAnhydrousFormula, phase.stability,
+    ]));
+  });
+
+  readonly filteredTrivialNameReferences = computed<readonly TrivialNameReferenceEntry[]>(() => {
+    const query = this.cationSearch();
+    return getTrivialNameReferences().filter((entry) => this.matchesSearchFields(query, [
+      entry.id,
+      entry.formula,
+      entry.trivialName,
+      entry.cationName,
+      entry.anionName,
+    ]));
+  });
+
+  readonly filteredAppearanceReferences = computed<readonly AppearanceReference[]>(() => {
+    const query = this.cationSearch();
+    return APPEARANCE_REFERENCES.filter((entry) => this.matchesSearchFields(query, [
+      entry.id,
+      entry.formula,
+      entry.name,
+      entry.kind,
+      entry.form,
+      entry.appearance,
+      entry.note,
     ]));
   });
 

@@ -1098,6 +1098,45 @@ describe('App Component — Interactive Solubility Constructor', () => {
     }
   });
 
+  it('surfaces trivial names and form-specific colour references in the lazy reference area', () => {
+    const fixture = TestBed.createComponent(App);
+    const app = fixture.componentInstance;
+    fixture.detectChanges();
+    const compiled = fixture.nativeElement as HTMLElement;
+    const copperSulfateCell = app.matrixRows()
+      .flatMap((row) => row.cells)
+      .find((cell) => cell.cation.id === 'Cu2' && cell.anion.id === 'SO4');
+    expect(copperSulfateCell?.solubility.solutionColor).toBe('#55A3D2');
+    const copperSulfateButton = Array.from(compiled.querySelectorAll('.cell-trigger'))
+      .find((button) => button.getAttribute('title')?.includes('Водный раствор сульфата меди(II)'));
+    expect(copperSulfateButton?.querySelector('.cell-solution-color-dot')).not.toBeNull();
+    const referenceArea = compiled.querySelector('.reference-area');
+    (referenceArea?.querySelector('summary') as HTMLElement).click();
+    referenceArea?.dispatchEvent(new Event('toggle'));
+    fixture.detectChanges();
+
+    app.cationSearch.set('медный купорос');
+    fixture.detectChanges();
+    expect(app.filteredTrivialNameReferences().some((entry) => entry.id === 'Cu2|SO4')).toBe(true);
+    expect(app.filteredAppearanceReferences().some((entry) => entry.id === 'copper-sulfate-pentahydrate')).toBe(true);
+    expect(compiled.querySelector('#trivial-name-reference-heading')?.textContent).toContain('названия');
+    expect(compiled.querySelector('#appearance-reference-heading')?.textContent).toContain('Окраска');
+    expect(compiled.querySelector('#appearance-reference-heading')?.parentElement?.textContent).toContain('Ярко-синие кристаллы');
+
+    app.cationSearch.set('CuSO4');
+    fixture.detectChanges();
+    expect(app.filteredAppearanceReferences().some((entry) => entry.id === 'copper-sulfate-anhydrous')).toBe(true);
+    expect(app.filteredAppearanceReferences().some((entry) => entry.id === 'copper-sulfate-pentahydrate')).toBe(true);
+    expect(app.filteredAppearanceReferences().some((entry) => entry.id === 'copper-ii-aqueous')).toBe(true);
+    const appearanceLinks = compiled.querySelectorAll('#appearance-reference-heading ~ .cation-reference-card a');
+    expect(appearanceLinks.length).toBeGreaterThan(0);
+    for (const link of appearanceLinks) {
+      expect(link.getAttribute('target')).toBe('_blank');
+      expect(link.getAttribute('rel')).toContain('noopener');
+      expect(link.getAttribute('href')).toMatch(/^https:\/\//);
+    }
+  });
+
   it('labels legend sliders as visual proportions and changes only the legend, not chemistry', () => {
     const fixture = TestBed.createComponent(App);
     const app = fixture.componentInstance;

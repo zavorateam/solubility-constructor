@@ -16,23 +16,28 @@ import {
   gcd,
   getAnionById,
   getCationById,
+  getTrivialNameReferences,
   getMaxRuleLevel,
   PERSISTED_ANION_IDS,
+  PRECIPITATES,
   getNeutralCompoundSpecies,
   getSolidCompoundSpecies,
   getSolidPhaseReferences,
   parseFormulaTokens,
   resolveCompoundReference,
   resolveSolubility,
+  SOLUTION_APPEARANCES,
   sanitizePersistedConfig,
   NEUTRAL_COMPOUND_SPECIES,
   SPECIAL_CATION_SPECIES,
   SOLID_COMPOUND_SPECIES,
   SOLID_PHASE_REFERENCES,
+  TRIVIAL_NAMES,
   validateCustomIon,
   type Anion,
   type Cation,
 } from './chemistry';
+import { APPEARANCE_REFERENCES } from './chemistry-domain/appearance-catalog';
 
 describe('Chemistry Engine — Formula Generation & Stoichiometry', () => {
   it('computes GCD accurately including boundary values', () => {
@@ -546,6 +551,54 @@ describe('Thresholds, Custom Ions & Dynamic Activity Lanes', () => {
     expect(clean.cellOverrides['Cu2|SO4']?.trivialName).toBe('Голубой купорос');
     expect(clean.metals).toEqual(['H1', 'Cu2', 'Ag1']);
     expect(clean.anions).toEqual(['OH1', 'Cl1', 'SO4']);
+  });
+
+  it('builds a searchable familiar-name index without conflating hydrate and matrix formula', () => {
+    const entries = getTrivialNameReferences();
+    const copperSulfate = entries.find((entry) => entry.id === 'Cu2|SO4');
+    const malachitePair = entries.find((entry) => entry.id === 'Cu2|CO3');
+
+    expect(entries.length).toBeGreaterThan(40);
+    expect(entries).toHaveLength(Object.keys(TRIVIAL_NAMES).length);
+    expect(entries.map((entry) => entry.id).sort()).toEqual(Object.keys(TRIVIAL_NAMES).sort());
+    expect(copperSulfate).toMatchObject({
+      formula: 'CuSO₄',
+      trivialName: expect.stringContaining('CuSO₄·5H₂O'),
+    });
+    expect(malachitePair?.formula).toBe('CuCO₃');
+    expect(malachitePair?.trivialName).toContain('не малахит');
+  });
+
+  it('keeps colour references specific to hydrate, aqueous solution and precipitate forms', () => {
+    const pentahydrate = APPEARANCE_REFERENCES.find((entry) => entry.id === 'copper-sulfate-pentahydrate');
+    const anhydrous = APPEARANCE_REFERENCES.find((entry) => entry.id === 'copper-sulfate-anhydrous');
+    const aqueousCopper = APPEARANCE_REFERENCES.find((entry) => entry.id === 'copper-ii-aqueous');
+    const ironHydroxide = APPEARANCE_REFERENCES.find((entry) => entry.id === 'iron-ii-hydroxide');
+    const cobaltHydroxide = APPEARANCE_REFERENCES.find((entry) => entry.id === 'cobalt-ii-hydroxide');
+
+    expect(pentahydrate?.appearance).toContain('Ярко-синие');
+    expect(pentahydrate?.kind).toBe('solid');
+    expect(anhydrous?.appearance).toContain('Серый');
+    expect(anhydrous?.kind).toBe('solid');
+    expect(aqueousCopper?.appearance).toContain('Голубой раствор');
+    expect(aqueousCopper?.kind).toBe('aqueous-solution');
+    const copperSulfateSolution = resolveSolubility(getCationById('Cu2'), getAnionById('SO4'));
+    expect(copperSulfateSolution.status).toBe('P');
+    expect(copperSulfateSolution.solutionColor).toBe(SOLUTION_APPEARANCES['Cu2|SO4'].color);
+    expect(copperSulfateSolution.solutionAppearanceNote).toContain('Cu²⁺');
+    expect(ironHydroxide?.appearance).toContain('белый');
+    expect(ironHydroxide?.note).toContain('зеленеет');
+    expect(cobaltHydroxide?.appearance).toContain('Синий');
+    expect(cobaltHydroxide?.note).toContain('55–70 °C');
+  });
+
+  it('does not paint hydrolysis/decomposition reactants as aqueous precipitates', () => {
+    expect(PRECIPITATES['Na1|Hminus']?.color).toBeUndefined();
+    expect(PRECIPITATES['Li1|N3']?.color).toBeUndefined();
+    expect(PRECIPITATES['Ca2|C2_carbide']?.color).toBeUndefined();
+    expect(PRECIPITATES['Ca2|P3']?.color).toBeUndefined();
+    expect(PRECIPITATES['H1|S2O7']?.color).toBeUndefined();
+    expect(resolveSolubility(getCationById('Na1'), getAnionById('Hminus')).precipitateColor).toBeNull();
   });
 
   it('does not apply the blanket nitrate-solubility rule to unstable unligated Cu(I) nitrate', () => {
