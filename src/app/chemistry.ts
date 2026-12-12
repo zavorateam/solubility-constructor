@@ -1,27 +1,54 @@
-export type IonCategory =
-  | 'Кислоты'
-  | 'Щелочные металлы'
-  | 'Щелочноземельные металлы'
-  | 'Аммоний'
-  | 'Другие металлы'
-  | 'Переходные металлы'
-  | 'Гидроксиды'
-  | 'Галогениды'
-  | 'Бескислородные остатки'
-  | 'Кислородсодержащие остатки'
-  | 'Органические остатки'
-  | 'Пользовательские';
+import {
+  FORMAL_OXIDATION_STATES,
+  NEUTRAL_COMPOUND_SPECIES,
+  SOLID_COMPOUND_SPECIES,
+  SOLID_PHASE_REFERENCES,
+  SPECIAL_CATION_SPECIES,
+  getNeutralCompoundSpecies,
+  getSolidCompoundSpecies,
+  getSolidPhaseReferences,
+  getSpecialCationSpecies,
+} from './chemistry-domain/species-catalog';
+import type {
+  AqueousBehavior,
+  Cation,
+  CationCatalog,
+  ChemistryCatalog,
+  FormalOxidationState,
+  IonCategory,
+  IonSpeciesKind,
+  NeutralCompoundSpecies,
+  SolidCompoundSpecies,
+  SolidPhaseReference,
+  SpecialCationSpecies,
+  SpeciesContext,
+} from './chemistry-domain/species-catalog';
 
-export interface Cation {
-  readonly id: string;
-  readonly symbol: string;
-  readonly name: string;
-  readonly charge: number;
-  readonly oxidationState: string;
-  readonly category: IonCategory;
-  readonly isPolyatomic: boolean;
-  readonly isCustom?: boolean;
-}
+export {
+  FORMAL_OXIDATION_STATES,
+  NEUTRAL_COMPOUND_SPECIES,
+  SOLID_COMPOUND_SPECIES,
+  SOLID_PHASE_REFERENCES,
+  SPECIAL_CATION_SPECIES,
+  getNeutralCompoundSpecies,
+  getSolidCompoundSpecies,
+  getSolidPhaseReferences,
+  getSpecialCationSpecies,
+};
+export type {
+  AqueousBehavior,
+  Cation,
+  CationCatalog,
+  ChemistryCatalog,
+  FormalOxidationState,
+  IonCategory,
+  IonSpeciesKind,
+  NeutralCompoundSpecies,
+  SolidCompoundSpecies,
+  SolidPhaseReference,
+  SpecialCationSpecies,
+  SpeciesContext,
+};
 
 export interface Anion {
   readonly id: string;
@@ -30,6 +57,11 @@ export interface Anion {
   readonly charge: number;
   readonly category: IonCategory;
   readonly isPolyatomic: boolean;
+  readonly speciesKind?: IonSpeciesKind;
+  readonly aqueousBehavior?: AqueousBehavior;
+  readonly speciesContext?: SpeciesContext;
+  /** When present, only these cation pairings represent supported compounds. */
+  readonly allowedCationIds?: readonly string[];
   readonly isCustom?: boolean;
 }
 
@@ -356,6 +388,7 @@ export interface SolubilityResolution {
   readonly label: string;
   readonly description: string;
   readonly source: string;
+  /** 0..1 display coordinate from a sourced measurement; never a chemistry status threshold. */
   readonly normalizedSolubility: number | null;
   readonly concreteSolubility: string | null;
   readonly precipitateColor: string | null;
@@ -463,26 +496,32 @@ export interface PersistedConfig {
 }
 
 export const CATIONS: readonly Cation[] = [
+  // In ordinary water boron is mainly B(OH)3 / B(OH)4− and silicon is mainly
+  // Si(OH)4 / silicate species. Do not model bare B3+ or Si4+ as aqueous cations.
+  // Condition-specific ligand-stabilized boronium/silylium species live in
+  // SPECIAL_CATION_SPECIES and are deliberately excluded from salt pair generation.
   { id: 'H1', symbol: 'H', name: 'Водород', charge: 1, oxidationState: '+1', category: 'Кислоты', isPolyatomic: false },
   { id: 'Li1', symbol: 'Li', name: 'Литий', charge: 1, oxidationState: '+1', category: 'Щелочные металлы', isPolyatomic: false },
   { id: 'K1', symbol: 'K', name: 'Калий', charge: 1, oxidationState: '+1', category: 'Щелочные металлы', isPolyatomic: false },
   { id: 'Na1', symbol: 'Na', name: 'Натрий', charge: 1, oxidationState: '+1', category: 'Щелочные металлы', isPolyatomic: false },
   { id: 'Rb1', symbol: 'Rb', name: 'Рубидий', charge: 1, oxidationState: '+1', category: 'Щелочные металлы', isPolyatomic: false },
   { id: 'Cs1', symbol: 'Cs', name: 'Цезий', charge: 1, oxidationState: '+1', category: 'Щелочные металлы', isPolyatomic: false },
-  { id: 'NH4', symbol: 'NH4', name: 'Аммоний', charge: 1, oxidationState: '+1', category: 'Аммоний', isPolyatomic: true },
-  { id: 'N2H5', symbol: 'N2H5', name: 'Гидразиний', charge: 1, oxidationState: '+1', category: 'Аммоний', isPolyatomic: true },
+  { id: 'NH4', symbol: 'NH4', name: 'Аммоний', charge: 1, oxidationState: '-3', category: 'Аммоний', isPolyatomic: true },
+  { id: 'N2H5', symbol: 'N2H5', name: 'Гидразиний', charge: 1, oxidationState: '-2', category: 'Аммоний', isPolyatomic: true },
+  // PH4+ is a condition-dependent aqueous conjugate acid of phosphine. The known
+  // isolated halide salts PH4Cl and PH4I are solid phases that decompose in water;
+  // only those two products are allowed in the simple ion-pair matrix.
+  { id: 'PH4', symbol: 'PH4', name: 'Фосфоний (фосфаний)', charge: 1, oxidationState: '-3', category: 'Другие неметаллы', isPolyatomic: true, speciesKind: 'aqueous-ion', aqueousBehavior: 'condition-dependent', allowedAnionIds: ['Cl1', 'I1'], speciesContext: { phase: 'aqueous', medium: 'acidic aqueous solutions', conditions: 'Dissolved PH3 reacts with H+ to form PH4+; this is a condition-dependent species, while isolated PH4Cl and PH4I salts decompose in water', sourceUrl: 'https://inchem.org/documents/ehc/ehc/ehc73.htm' } },
   { id: 'Be2', symbol: 'Be', name: 'Бериллий', charge: 2, oxidationState: '+2', category: 'Щелочноземельные металлы', isPolyatomic: false },
   { id: 'Ba2', symbol: 'Ba', name: 'Барий', charge: 2, oxidationState: '+2', category: 'Щелочноземельные металлы', isPolyatomic: false },
   { id: 'Ca2', symbol: 'Ca', name: 'Кальций', charge: 2, oxidationState: '+2', category: 'Щелочноземельные металлы', isPolyatomic: false },
   { id: 'Mg2', symbol: 'Mg', name: 'Магний', charge: 2, oxidationState: '+2', category: 'Щелочноземельные металлы', isPolyatomic: false },
   { id: 'Sr2', symbol: 'Sr', name: 'Стронций', charge: 2, oxidationState: '+2', category: 'Щелочноземельные металлы', isPolyatomic: false },
   { id: 'Al3', symbol: 'Al', name: 'Алюминий', charge: 3, oxidationState: '+3', category: 'Другие металлы', isPolyatomic: false },
-  { id: 'Ga3', symbol: 'Ga', name: 'Галлий(III)', charge: 3, oxidationState: '+3', category: 'Другие металлы', isPolyatomic: false },
-  { id: 'In3', symbol: 'In', name: 'Индий(III)', charge: 3, oxidationState: '+3', category: 'Другие металлы', isPolyatomic: false },
+  { id: 'Ga3', symbol: 'Ga', name: 'Галлий(III)', charge: 3, oxidationState: '+3', category: 'Другие металлы', isPolyatomic: false, speciesKind: 'aqueous-ion', aqueousBehavior: 'hydrolyzes', speciesContext: { phase: 'aqueous', medium: 'acidic aqueous solutions', conditions: 'hydrated Ga3+ dominates only at strongly acidic pH (about 1–2 at 25 °C); hydrolysed species increase as pH rises, and Ga(OH)4− dominates near natural-water pH', sourceUrl: 'https://doi.org/10.1016/S0016-7037(97)00012-4' } },
+  { id: 'In3', symbol: 'In', name: 'Индий(III)', charge: 3, oxidationState: '+3', category: 'Другие металлы', isPolyatomic: false, speciesKind: 'aqueous-ion', aqueousBehavior: 'hydrolyzes', speciesContext: { phase: 'aqueous', medium: 'acidic aqueous solutions', conditions: 'In(III) is the stable aqueous oxidation state; unhydrolyzed hydrated In3+ predominates mainly below pH 4 at 25 °C', sourceUrl: 'https://doi.org/10.1016/j.gexplo.2023.107312' } },
   { id: 'Tl1', symbol: 'Tl', name: 'Таллий(I)', charge: 1, oxidationState: '+1', category: 'Другие металлы', isPolyatomic: false },
   { id: 'Tl3', symbol: 'Tl', name: 'Таллий(III)', charge: 3, oxidationState: '+3', category: 'Другие металлы', isPolyatomic: false },
-  { id: 'As3', symbol: 'As', name: 'Мышьяк(III)', charge: 3, oxidationState: '+3', category: 'Другие металлы', isPolyatomic: false },
-  { id: 'Sb3', symbol: 'Sb', name: 'Сурьма(III)', charge: 3, oxidationState: '+3', category: 'Другие металлы', isPolyatomic: false },
   { id: 'Bi3', symbol: 'Bi', name: 'Висмут(III)', charge: 3, oxidationState: '+3', category: 'Другие металлы', isPolyatomic: false },
   { id: 'Ti3', symbol: 'Ti', name: 'Титан(III)', charge: 3, oxidationState: '+3', category: 'Переходные металлы', isPolyatomic: false },
   { id: 'Ti4', symbol: 'Ti', name: 'Титан(IV)', charge: 4, oxidationState: '+4', category: 'Переходные металлы', isPolyatomic: false },
@@ -519,8 +558,23 @@ export const CATIONS: readonly Cation[] = [
   { id: 'Ce3', symbol: 'Ce', name: 'Церий(III)', charge: 3, oxidationState: '+3', category: 'Переходные металлы', isPolyatomic: false },
   { id: 'Ce4', symbol: 'Ce', name: 'Церий(IV)', charge: 4, oxidationState: '+4', category: 'Переходные металлы', isPolyatomic: false },
   { id: 'UO2', symbol: 'UO2', name: 'Уранил(VI)', charge: 2, oxidationState: '+6', category: 'Переходные металлы', isPolyatomic: true },
-  { id: 'Fe6', symbol: 'Fe', name: 'Железо(VI) (железо +6)', charge: 6, oxidationState: '+6', category: 'Переходные металлы', isPolyatomic: false },
 ];
+
+/** Stable read-only facade for the matrix cations and condition-specific species catalog. */
+export function getCationCatalog(): CationCatalog {
+  return {
+    matrixCations: CATIONS,
+    specialCations: SPECIAL_CATION_SPECIES,
+    formalOxidationStates: FORMAL_OXIDATION_STATES,
+    solidCompounds: SOLID_COMPOUND_SPECIES,
+    neutralCompounds: NEUTRAL_COMPOUND_SPECIES,
+    solidPhaseReferences: SOLID_PHASE_REFERENCES,
+  };
+}
+
+export function getChemistryCatalog(): ChemistryCatalog {
+  return getCationCatalog();
+}
 
 export const ANIONS: readonly Anion[] = [
   { id: 'OH1', formula: 'OH', name: 'Гидроксид', charge: -1, category: 'Гидроксиды', isPolyatomic: true },
@@ -567,6 +621,7 @@ export const ANIONS: readonly Anion[] = [
   { id: 'BrO3', formula: 'BrO3', name: 'Бромат', charge: -1, category: 'Кислородсодержащие остатки', isPolyatomic: true },
   { id: 'BrO4', formula: 'BrO4', name: 'Пербромат', charge: -1, category: 'Кислородсодержащие остатки', isPolyatomic: true },
   { id: 'IO1', formula: 'IO', name: 'Гипоиодит (гипойодит)', charge: -1, category: 'Кислородсодержащие остатки', isPolyatomic: true },
+  { id: 'IO2', formula: 'IO2', name: 'Иодит (йодит)', charge: -1, category: 'Кислородсодержащие остатки', isPolyatomic: true, speciesKind: 'aqueous-ion', aqueousBehavior: 'condition-dependent', speciesContext: { phase: 'aqueous', medium: 'водные системы; соотношение форм неорганического йода зависит от pH и концентрации', conditions: 'IO2− (иодит) и HIO2/HOIO (иодистая кислота) описаны как водные формы неорганического йода. Для HOIO указано pKa 4,49; значит доля HOIO/IO2− зависит от pH. Источники подтверждают идентичность и водную специацию, но не растворимость или устойчивость отдельной твёрдой соли. Дополнительный обзор: https://doi.org/10.3389/fmars.2023.1085618.', sourceUrl: 'https://doi.org/10.1016/j.pnucene.2024.105062' } },
   { id: 'IO3', formula: 'IO3', name: 'Иодат (йодат)', charge: -1, category: 'Кислородсодержащие остатки', isPolyatomic: true },
   { id: 'IO4', formula: 'IO4', name: 'Метапериодат (метаперйодат)', charge: -1, category: 'Кислородсодержащие остатки', isPolyatomic: true },
   { id: 'IO6', formula: 'IO6', name: 'Ортопериодат (ортоперйодат)', charge: -5, category: 'Кислородсодержащие остатки', isPolyatomic: true },
@@ -577,20 +632,49 @@ export const ANIONS: readonly Anion[] = [
   { id: 'P2O7', formula: 'P2O7', name: 'Пирофосфат (дифосфат)', charge: -4, category: 'Кислородсодержащие остатки', isPolyatomic: true },
   { id: 'P3O10', formula: 'P3O10', name: 'Триполифосфат', charge: -5, category: 'Кислородсодержащие остатки', isPolyatomic: true },
   { id: 'P2O6', formula: 'P2O6', name: 'Гипофосфат', charge: -4, category: 'Кислородсодержащие остатки', isPolyatomic: true },
-  { id: 'BO3', formula: 'BO3', name: 'Борат', charge: -3, category: 'Кислородсодержащие остатки', isPolyatomic: true },
-  { id: 'O2', formula: 'O', name: 'Оксид', charge: -2, category: 'Кислородсодержащие остатки', isPolyatomic: false },
-  { id: 'N3', formula: 'N', name: 'Нитрид', charge: -3, category: 'Бескислородные остатки', isPolyatomic: false },
-  { id: 'Hminus', formula: 'H', name: 'Гидрид', charge: -1, category: 'Бескислородные остатки', isPolyatomic: false },
-  { id: 'C2_carbide', formula: 'C2', name: 'Карбид (ацетиленид)', charge: -2, category: 'Бескислородные остатки', isPolyatomic: true },
-  { id: 'P3', formula: 'P', name: 'Фосфид (фосфин, PH₃)', charge: -3, category: 'Бескислородные остатки', isPolyatomic: false },
+  { id: 'BO3', formula: 'BO3', name: 'Борат (формальная запись)', charge: -3, category: 'Кислородсодержащие остатки', isPolyatomic: true, speciesKind: 'solid-state-ion', aqueousBehavior: 'unknown', speciesContext: { phase: 'solid', medium: 'формальная стехиометрическая единица в твёрдых боратах', conditions: 'Только учебная твёрдофазная условность. В водной среде бор представлен B(OH)3, B(OH)4− и полиборатами, состав которых зависит от условий; BO3³− не является универсальным водным ионом.', sourceUrl: 'https://pubs.rsc.org/en/content/articlehtml/2014/dt/c4dt00843j' } },
+  { id: 'O2', formula: 'O', name: 'Оксид', charge: -2, category: 'Кислородсодержащие остатки', isPolyatomic: false, speciesKind: 'solid-state-ion' },
+  { id: 'N3', formula: 'N', name: 'Нитрид', charge: -3, category: 'Бескислородные остатки', isPolyatomic: false, speciesKind: 'solid-state-ion' },
+  { id: 'Hminus', formula: 'H', name: 'Гидрид', charge: -1, category: 'Бескислородные остатки', isPolyatomic: false, speciesKind: 'solid-state-ion' },
+  // Salt-like acetylides contain C2^2−. Al4C3 instead contains methanide C4−;
+  // SiC/B4C are covalent network solids and TiC/WC are metallic/interstitial carbides.
+  // Those phases are not interchangeable ionic anions and are not represented by C2^2−.
+  { id: 'C2_carbide', formula: 'C2', name: 'Ацетиленид', charge: -2, category: 'Бескислородные остатки', isPolyatomic: true, speciesKind: 'solid-state-ion', aqueousBehavior: 'hydrolyzes', allowedCationIds: ['H1', 'Ca2'], speciesContext: { phase: 'solid', medium: 'карбид кальция CaC2 и протонирование ацетиленидного фрагмента', conditions: 'Подтверждённая твёрдая солевая фаза в этой модели — CaC2; её гидролиз приводит к ацетилену. Ag2C2-содержащий кристалл и Cu2C2 описаны отдельно как твёрдые структуры, но не как пары для водной матрицы. SiC, B4C, TiC и WC относятся к другим типам твёрдых карбидов.', sourceUrl: 'https://doi.org/10.1016/S0010-8545(03)00102-4' } },
+  { id: 'C4_methanide', formula: 'C', name: 'Метанид', charge: -4, category: 'Бескислородные остатки', isPolyatomic: false, speciesKind: 'solid-state-ion', aqueousBehavior: 'hydrolyzes', allowedCationIds: ['Al3'], speciesContext: { phase: 'solid', medium: 'aluminium carbide Al4C3', conditions: 'the methanide assignment is used only for Al4C3, which hydrolyses to methane and aluminium hydroxide', sourceUrl: 'https://doi.org/10.1016/S0010-8545(03)00102-4' } },
+  { id: 'P3', formula: 'P', name: 'Фосфид', charge: -3, category: 'Бескислородные остатки', isPolyatomic: false, speciesKind: 'solid-state-ion', aqueousBehavior: 'hydrolyzes', allowedCationIds: ['H1', 'Li1', 'Na1', 'K1', 'Ba2', 'Ca2', 'Mg2', 'Al3', 'Zn2', 'Ga3', 'In3'], speciesContext: { phase: 'solid', medium: 'твёрдые фосфиды металлов', conditions: 'P3− — формальная единица в твёрдых фосфидах, а не устойчивый свободный водный анион; гидролиз/протонирование может приводить к PH3. GaP и InP являются полупроводниковыми твёрдыми фазами, а не свободно диссоциирующими водными ионами.', sourceUrl: 'https://doi.org/10.1201/b12961' } },
   { id: 'N3_azide', formula: 'N3', name: 'Азид', charge: -1, category: 'Бескислородные остатки', isPolyatomic: true },
-  { id: 'O2_peroxide', formula: 'O2', name: 'Пероксид', charge: -2, category: 'Кислородсодержащие остатки', isPolyatomic: true },
+  { id: 'O2_peroxide', formula: 'O2', name: 'Пероксид', charge: -2, category: 'Кислородсодержащие остатки', isPolyatomic: true, speciesKind: 'solid-state-ion' },
   { id: 'HCOO', formula: 'HCOO', name: 'Формиат', charge: -1, category: 'Органические остатки', isPolyatomic: true },
   { id: 'AlO2', formula: 'AlO2', name: 'Алюминат', charge: -1, category: 'Кислородсодержащие остатки', isPolyatomic: true },
   { id: 'ZnO2', formula: 'ZnO2', name: 'Цинкат', charge: -2, category: 'Кислородсодержащие остатки', isPolyatomic: true },
   { id: 'Se2', formula: 'Se', name: 'Селенид', charge: -2, category: 'Бескислородные остатки', isPolyatomic: false },
   { id: 'Te2', formula: 'Te', name: 'Теллурид', charge: -2, category: 'Бескислородные остатки', isPolyatomic: false },
   { id: 'FeO4', formula: 'FeO4', name: 'Феррат(VI) (железо +6)', charge: -2, category: 'Кислородсодержащие остатки', isPolyatomic: true },
+  { id: 'HC2O4', formula: 'HC2O4', name: 'Гидрооксалат (гидрогеноксалат)', charge: -1, category: 'Органические остатки', isPolyatomic: true, speciesKind: 'aqueous-ion', aqueousBehavior: 'condition-dependent', speciesContext: { phase: 'aqueous', medium: 'водные растворы щавелевой кислоты и оксалатов', conditions: 'HC2O4− — промежуточная сопряжённая форма двухосновной щавелевой кислоты. Приводимые для щавелевой кислоты pKa1 = 1,46 и pKa2 = 4,40 означают, что доля гидрооксалата определяется pH; источник не задаёт растворимость отдельной соли.', sourceUrl: 'https://pubchem.ncbi.nlm.nih.gov/compound/3716971' } },
+  { id: 'NCO', formula: 'NCO', name: 'Цианат (изоцианат)', charge: -1, category: 'Кислородсодержащие остатки', isPolyatomic: true, speciesKind: 'aqueous-ion', aqueousBehavior: 'condition-dependent', speciesContext: { phase: 'aqueous', medium: 'водные системы; сопряжён с циановой HOCN и изоциановой HNCO кислотами', conditions: 'CNO−/NCO− — цианат-анион, сопряжённое основание циановой и изоциановой кислот (таутомерные формы). Идентичность аниона подтверждена PubChem; кислотно-основные/таутомерные равновесия и устойчивость конкретных солей в этой модели количественно не задаются.', sourceUrl: 'https://pubchem.ncbi.nlm.nih.gov/compound/CYANATE' } },
+];
+
+/**
+ * Stable positional catalogs for the compact vital-data bitmask in share-code v2.
+ * Keep the original baseline order here even when a species leaves the selectable
+ * matrix; append new IDs only. These arrays are persistence schema, not UI catalogs.
+ */
+export const PERSISTED_CATION_IDS: readonly string[] = [
+  'H1', 'Li1', 'K1', 'Na1', 'Rb1', 'Cs1', 'NH4', 'N2H5', 'Be2', 'Ba2', 'Ca2', 'Mg2', 'Sr2',
+  'Al3', 'Ga3', 'In3', 'Tl1', 'Tl3', 'As3', 'Sb3', 'Bi3', 'Ti3', 'Ti4', 'Zr4', 'V3', 'VO',
+  'Cr2', 'Cr3', 'Fe2', 'Fe3', 'Mn2', 'Mn4', 'Co2', 'Co3', 'Ni2', 'Zn2', 'Cd2', 'Ag1', 'Ag2',
+  'Hg1', 'Hg2', 'Pb2', 'Pb4', 'Sn2', 'Sn4', 'Cu1', 'Cu2', 'Pd2', 'Pt2', 'Pt4', 'Au1', 'Au3',
+  'La3', 'Ce3', 'Ce4', 'UO2', 'Fe6', 'PH4',
+];
+
+export const PERSISTED_ANION_IDS: readonly string[] = [
+  'OH1', 'F1', 'Cl1', 'Br1', 'I1', 'S2', 'HS1', 'SO3', 'HSO3', 'SO4', 'HSO4', 'NO3', 'NO2',
+  'PO4', 'HPO4', 'H2PO4', 'CO3', 'HCO3', 'CH3COO', 'SiO3', 'MnO4', 'Cr2O7', 'CrO4', 'ClO3',
+  'ClO4', 'C2O4', 'CN1', 'SCN1', 'S2O3', 'S2O5', 'S2O7', 'S2O4', 'S2O6', 'S4O6', 'SO5', 'S2O8',
+  'HF2', 'ClO1', 'ClO2', 'BrO1', 'BrO2', 'BrO3', 'BrO4', 'IO1', 'IO3', 'IO4', 'IO6', 'H2PO2',
+  'HPO3', 'H2PO3', 'PO3_meta', 'P2O7', 'P3O10', 'P2O6', 'BO3', 'O2', 'N3', 'Hminus', 'C2_carbide',
+  'P3', 'N3_azide', 'O2_peroxide', 'HCOO', 'AlO2', 'ZnO2', 'Se2', 'Te2', 'FeO4', 'C4_methanide',
+  'IO2', 'HC2O4', 'NCO',
 ];
 
 export const FIPI_CATION_IDS: readonly string[] = [
@@ -605,7 +689,7 @@ export const FIPI_ANION_IDS: readonly string[] = [
 ];
 
 export const OXIDATION_PRESET_CATION_IDS: readonly string[] = [
-  'H1', 'Na1', 'K1', 'Ca2', 'Al3', 'Cr2', 'Cr3', 'Fe2', 'Fe3', 'Fe6', 'Cu1', 'Cu2', 'Sn2', 'Sn4', 'Pb2', 'Pb4', 'Ag1',
+  'H1', 'Na1', 'K1', 'Ca2', 'Al3', 'Cr2', 'Cr3', 'Fe2', 'Fe3', 'Cu1', 'Cu2', 'Sn2', 'Sn4', 'Pb2', 'Pb4', 'Ag1',
 ];
 
 export const OXIDATION_PRESET_ANION_IDS: readonly string[] = [
@@ -871,27 +955,27 @@ const FIPI_MATRIX_ROWS: readonly (readonly [string, string])[] = [
   ['F1', 'PMPPPMNNNMNNNPPPRNPP'],
   ['Cl1', 'PPPPPPPPPPPPPPPNPMPP'],
   ['Br1', 'PPPPPPPPPPPPPPPNMMPP'],
-  ['I1', 'PPPPPPPPPPUPUPPNNNMU'],
+  ['I1', 'PPPPPPPPPPPPRPPNNNMR'],
   ['S2', 'PPPPPRRRRRRNRNNNNNNN'],
-  ['HS1', 'PPPPPPPPPUUUUUUUUUUU'],
-  ['SO3', 'PPPPPNNMNURNUUMNNNUU'],
-  ['HSO3', 'PUPPPPPPPUUUUUUUUUUU'],
-  ['SO4', 'PPPPPNMPNPPPPPPMRNPP'],
-  ['HSO4', 'PPPPPUUURUUUUUUUUNUU'],
-  ['NO3', 'PPPPPPPPPPPPPPPPPPPR'],
-  ['NO2', 'PPPPPPPPPUUUUUUMUUUU'],
+  ['HS1', 'PPPPPPPPPRRRRRRRRRRR'],
+  ['SO3', 'PPPPPNNMNRRNRNMNNNRR'],
+  ['HSO3', 'PPPPPPPPPRRRRRRRRRRR'],
+  ['SO4', 'PPPPPNMPNPPPPPPMPNPP'],
+  ['HSO4', 'PPPPPRRRRRRRRRRRRRRR'],
+  ['NO3', 'PPPPPPPPPPPPPPPPPPPP'],
+  ['NO2', 'PPPPPPPPPRRPRPPMPPRR'],
   ['PO4', 'PNPPRNNNNNNNNNNNNNNN'],
-  ['HPO4', 'PUPPPNNMNUUNUNUUUMNU'],
-  ['H2PO4', 'PPPPPPPPPUUPUPPPURUU'],
-  ['CO3', 'PPPPPNNNNRUNRNNNNNUN'],
-  ['HCO3', 'PPPPPPPPPUUPUUUUUPUU'],
-  ['CH3COO', 'PPPPPPRPPRPPRPPPPPRP'],
-  ['SiO3', 'NNPPUNNNNUUNUNNUUNUU'],
-  ['MnO4', 'PPPPPPPPPPUUUUPUUUUU'],
-  ['Cr2O7', 'PPPPPMPUNUUUPUUNNMUP'],
-  ['CrO4', 'PPPPPNPPNUUUNNNNNNNN'],
-  ['ClO3', 'PPPPPPPPPPPPUUPPPPUP'],
-  ['ClO4', 'PPPPPPPPPPPPPPPPPPUP'],
+  ['HPO4', 'PPPPPNNMNNNNNNNNNNNN'],
+  ['H2PO4', 'PPPPPPPPPPPPPPPPRPPP'],
+  ['CO3', 'PPPPPNNNNRRNRNNNNNRR'],
+  ['HCO3', 'PPPPPRPRRRRRRRRRRRRR'],
+  ['CH3COO', 'PPPPPPRPPRRPRPPPRPRP'],
+  ['SiO3', 'NNPPRNNNNRRNRNNNRNRN'],
+  ['MnO4', 'PPPPPPPPPPRRRRPMRRRP'],
+  ['Cr2O7', 'PPPPPRRRRRRRPRPNNRRP'],
+  ['CrO4', 'PPPPPNPPNNRRPNNNNNRN'],
+  ['ClO3', 'PPPPPPPPPPPRPPPPPPRP'],
+  ['ClO4', 'PPPPPPPPPPPPPPPPPPPP'],
 ];
 
 const FIPI_MATRIX: Readonly<Record<string, SolubilityStatus>> = (() => {
@@ -941,72 +1025,56 @@ const SUPPLEMENTARY_SOLUBILITY: Readonly<Record<string, SolubilityStatus>> = {
   // Alternative oxidation states: Cr2+, Co3+, Cu+, Sn4+, Bi3+, Pb4+, Mn4+, Au+ / Au3+
   'Cr2|OH1': 'N', 'Cr2|Cl1': 'P', 'Cr2|Br1': 'P', 'Cr2|I1': 'P', 'Cr2|SO4': 'P',
   'Co3|OH1': 'N',
-  'Cu1|OH1': 'R', 'Cu1|Cl1': 'N', 'Cu1|Br1': 'N', 'Cu1|I1': 'N', 'Cu1|S2': 'N', 'Cu1|O2': 'N',
+  'Cu1|OH1': 'R', 'Cu1|Cl1': 'N', 'Cu1|Br1': 'N', 'Cu1|I1': 'N', 'Cu1|S2': 'N',
   'Sn4|OH1': 'N', 'Sn4|Cl1': 'R', 'Sn4|Br1': 'R', 'Sn4|I1': 'R', 'Sn4|S2': 'N', 'Sn4|SO4': 'R',
   'Bi3|OH1': 'N', 'Bi3|Cl1': 'R', 'Bi3|Br1': 'R', 'Bi3|I1': 'N', 'Bi3|S2': 'N', 'Bi3|NO3': 'R', 'Bi3|PO4': 'N',
-  'Mn4|OH1': 'N', 'Mn4|O2': 'N',
-  'Pb4|OH1': 'N', 'Pb4|O2': 'N', 'Pb4|Cl1': 'R',
+  'Mn4|OH1': 'N',
+  'Pb4|OH1': 'N', 'Pb4|Cl1': 'R',
   'Au1|Cl1': 'R', 'Au1|I1': 'N', 'Au1|S2': 'N', 'Au3|OH1': 'N', 'Au3|Cl1': 'P', 'Au3|Br1': 'P',
 
-  // Additional cations: Be2+, Ga3+, In3+, Tl+/Tl3+, Hg2(2+), Ti3+/Ti4+, Zr4+, V3+/VO2+, Pd2+, Pt2+/Pt4+, Sb3+, As3+, La3+, Ce3+/Ce4+, UO2(2+), N2H5+
+  // Additional aqueous cations: Be2+, Ga3+, In3+, Tl+/Tl3+, Hg2(2+), Ti3+/Ti4+, Zr4+, V3+/VO2+, Pd2+, Pt2+/Pt4+, La3+, Ce3+/Ce4+, UO2(2+), N2H5+.
+  // As(III), Sb(III), and Fe(VI) are retained in FORMAL_OXIDATION_STATES, not as bare aqueous cations.
   'Be2|OH1': 'N', 'Be2|F1': 'P', 'Be2|Cl1': 'P', 'Be2|Br1': 'P', 'Be2|I1': 'P',
-  'Be2|S2': 'R', 'Be2|SO4': 'P', 'Be2|NO3': 'P', 'Be2|CO3': 'N', 'Be2|PO4': 'N', 'Be2|CH3COO': 'P', 'Be2|O2': 'N', 'Be2|ClO4': 'P', 'Be2|N3': 'R', 'Be2|P3': 'R',
-  'Ga3|OH1': 'N', 'Ga3|F1': 'M', 'Ga3|Cl1': 'P', 'Ga3|Br1': 'P', 'Ga3|I1': 'P', 'Ga3|SO4': 'P', 'Ga3|NO3': 'P', 'Ga3|S2': 'R', 'Ga3|O2': 'N', 'Ga3|CO3': 'R', 'Ga3|SO3': 'R', 'Ga3|PO4': 'N', 'Ga3|ClO4': 'P', 'Ga3|ClO3': 'P', 'Ga3|CH3COO': 'R',
-  'In3|OH1': 'N', 'In3|F1': 'P', 'In3|Cl1': 'P', 'In3|Br1': 'P', 'In3|I1': 'P', 'In3|SO4': 'P', 'In3|NO3': 'P', 'In3|S2': 'N', 'In3|O2': 'N', 'In3|PO4': 'N', 'In3|CO3': 'R', 'In3|ClO4': 'P', 'In3|CH3COO': 'P',
-  'Tl1|OH1': 'P', 'Tl1|F1': 'P', 'Tl1|Cl1': 'M', 'Tl1|Br1': 'N', 'Tl1|I1': 'N', 'Tl1|S2': 'N', 'Tl1|SO4': 'P', 'Tl1|NO3': 'P', 'Tl1|CO3': 'P', 'Tl1|PO4': 'M', 'Tl1|CrO4': 'N', 'Tl1|ClO4': 'P', 'Tl1|O2': 'R',
-  'Tl3|OH1': 'N', 'Tl3|Cl1': 'P', 'Tl3|Br1': 'P', 'Tl3|NO3': 'P', 'Tl3|SO4': 'R', 'Tl3|O2': 'N',
-  'As3|OH1': 'P', 'As3|Cl1': 'R', 'As3|Br1': 'R', 'As3|I1': 'M', 'As3|S2': 'N', 'As3|O2': 'P',
-  'Sb3|OH1': 'N', 'Sb3|Cl1': 'R', 'Sb3|Br1': 'R', 'Sb3|I1': 'R', 'Sb3|S2': 'N', 'Sb3|SO4': 'R', 'Sb3|O2': 'N',
-  'Ti3|OH1': 'N', 'Ti3|Cl1': 'P', 'Ti3|Br1': 'P', 'Ti3|SO4': 'P', 'Ti3|O2': 'N',
-  'Ti4|OH1': 'N', 'Ti4|Cl1': 'R', 'Ti4|SO4': 'R', 'Ti4|O2': 'N',
-  'Zr4|OH1': 'N', 'Zr4|F1': 'P', 'Zr4|Cl1': 'R', 'Zr4|NO3': 'P', 'Zr4|SO4': 'P', 'Zr4|O2': 'N', 'Zr4|P3': 'N',
-  'V3|OH1': 'N', 'V3|Cl1': 'P', 'V3|Br1': 'P', 'V3|SO4': 'P', 'V3|O2': 'N', 'V3|N3': 'N', 'V3|P3': 'N',
+  'Be2|S2': 'R', 'Be2|SO4': 'P', 'Be2|NO3': 'P', 'Be2|CO3': 'N', 'Be2|PO4': 'N', 'Be2|CH3COO': 'P', 'Be2|ClO4': 'P',
+  'Ga3|OH1': 'N', 'Ga3|F1': 'M', 'Ga3|Cl1': 'P', 'Ga3|Br1': 'P', 'Ga3|I1': 'P', 'Ga3|SO4': 'P', 'Ga3|NO3': 'P', 'Ga3|S2': 'R', 'Ga3|CO3': 'R', 'Ga3|SO3': 'R', 'Ga3|PO4': 'N', 'Ga3|ClO4': 'P', 'Ga3|ClO3': 'P', 'Ga3|CH3COO': 'R',
+  'In3|OH1': 'N', 'In3|F1': 'P', 'In3|Cl1': 'P', 'In3|Br1': 'P', 'In3|I1': 'P', 'In3|SO4': 'P', 'In3|NO3': 'P', 'In3|S2': 'N', 'In3|PO4': 'N', 'In3|CO3': 'R', 'In3|ClO4': 'P', 'In3|CH3COO': 'P',
+  'Tl1|OH1': 'P', 'Tl1|F1': 'P', 'Tl1|Cl1': 'M', 'Tl1|Br1': 'N', 'Tl1|I1': 'N', 'Tl1|S2': 'N', 'Tl1|SO4': 'P', 'Tl1|NO3': 'P', 'Tl1|CO3': 'P', 'Tl1|PO4': 'M', 'Tl1|CrO4': 'N', 'Tl1|ClO4': 'P',
+  'Tl3|OH1': 'N', 'Tl3|Cl1': 'P', 'Tl3|Br1': 'P', 'Tl3|NO3': 'P', 'Tl3|SO4': 'R',
+  'Ti3|OH1': 'N', 'Ti3|Cl1': 'P', 'Ti3|Br1': 'P', 'Ti3|SO4': 'P',
+  'Ti4|OH1': 'N', 'Ti4|Cl1': 'R', 'Ti4|SO4': 'R',
+  'Zr4|OH1': 'N', 'Zr4|F1': 'P', 'Zr4|Cl1': 'R', 'Zr4|NO3': 'P', 'Zr4|SO4': 'P',
+  'V3|OH1': 'N', 'V3|Cl1': 'P', 'V3|Br1': 'P', 'V3|SO4': 'P',
   'VO|OH1': 'N', 'VO|Cl1': 'P', 'VO|SO4': 'P', 'VO|NO3': 'P',
-  'Hg1|OH1': 'R', 'Hg1|F1': 'R', 'Hg1|Cl1': 'N', 'Hg1|Br1': 'N', 'Hg1|I1': 'N', 'Hg1|S2': 'R', 'Hg1|SO4': 'M', 'Hg1|NO3': 'P', 'Hg1|CO3': 'N', 'Hg1|PO4': 'N', 'Hg1|CrO4': 'N', 'Hg1|O2': 'N',
-  'Pd2|OH1': 'N', 'Pd2|Cl1': 'P', 'Pd2|Br1': 'N', 'Pd2|I1': 'N', 'Pd2|S2': 'N', 'Pd2|NO3': 'P', 'Pd2|SO4': 'P', 'Pd2|CN1': 'N', 'Pd2|O2': 'N',
-  'Pt2|OH1': 'N', 'Pt2|Cl1': 'N', 'Pt2|Br1': 'N', 'Pt2|I1': 'N', 'Pt2|S2': 'N', 'Pt2|CN1': 'N', 'Pt2|O2': 'N',
-  'Pt4|OH1': 'N', 'Pt4|Cl1': 'P', 'Pt4|Br1': 'P', 'Pt4|I1': 'N', 'Pt4|S2': 'N', 'Pt4|O2': 'N',
-  'La3|OH1': 'N', 'La3|F1': 'N', 'La3|Cl1': 'P', 'La3|Br1': 'P', 'La3|I1': 'P', 'La3|NO3': 'P', 'La3|SO4': 'P', 'La3|CO3': 'N', 'La3|PO4': 'N', 'La3|C2O4': 'N', 'La3|S2': 'R', 'La3|O2': 'N', 'La3|N3': 'R',
-  'Ce3|OH1': 'N', 'Ce3|F1': 'N', 'Ce3|Cl1': 'P', 'Ce3|Br1': 'P', 'Ce3|I1': 'P', 'Ce3|NO3': 'P', 'Ce3|SO4': 'P', 'Ce3|CO3': 'N', 'Ce3|PO4': 'N', 'Ce3|C2O4': 'N', 'Ce3|S2': 'R', 'Ce3|O2': 'N',
-  'Ce4|OH1': 'N', 'Ce4|SO4': 'P', 'Ce4|NO3': 'P', 'Ce4|O2': 'N',
-  'UO2|OH1': 'N', 'UO2|F1': 'P', 'UO2|Cl1': 'P', 'UO2|NO3': 'P', 'UO2|SO4': 'P', 'UO2|CH3COO': 'P', 'UO2|CO3': 'N', 'UO2|PO4': 'N', 'UO2|O2': 'N',
+  'Hg1|OH1': 'R', 'Hg1|F1': 'R', 'Hg1|Cl1': 'N', 'Hg1|Br1': 'N', 'Hg1|I1': 'N', 'Hg1|S2': 'R', 'Hg1|SO4': 'M', 'Hg1|NO3': 'P', 'Hg1|CO3': 'N', 'Hg1|PO4': 'N', 'Hg1|CrO4': 'N',
+  'Pd2|OH1': 'N', 'Pd2|Cl1': 'P', 'Pd2|Br1': 'N', 'Pd2|I1': 'N', 'Pd2|S2': 'N', 'Pd2|NO3': 'P', 'Pd2|SO4': 'P', 'Pd2|CN1': 'N',
+  'Pt2|OH1': 'N', 'Pt2|Cl1': 'N', 'Pt2|Br1': 'N', 'Pt2|I1': 'N', 'Pt2|S2': 'N', 'Pt2|CN1': 'N',
+  'Pt4|OH1': 'N', 'Pt4|Cl1': 'P', 'Pt4|Br1': 'P', 'Pt4|I1': 'N', 'Pt4|S2': 'N',
+  'La3|OH1': 'N', 'La3|F1': 'N', 'La3|Cl1': 'P', 'La3|Br1': 'P', 'La3|I1': 'P', 'La3|NO3': 'P', 'La3|SO4': 'P', 'La3|CO3': 'N', 'La3|PO4': 'N', 'La3|C2O4': 'N', 'La3|S2': 'R',
+  'Ce3|OH1': 'N', 'Ce3|F1': 'N', 'Ce3|Cl1': 'P', 'Ce3|Br1': 'P', 'Ce3|I1': 'P', 'Ce3|NO3': 'P', 'Ce3|SO4': 'P', 'Ce3|CO3': 'N', 'Ce3|PO4': 'N', 'Ce3|C2O4': 'N', 'Ce3|S2': 'R',
+  'Ce4|OH1': 'N', 'Ce4|SO4': 'P', 'Ce4|NO3': 'P',
+  'UO2|OH1': 'N', 'UO2|F1': 'P', 'UO2|Cl1': 'P', 'UO2|NO3': 'P', 'UO2|SO4': 'P', 'UO2|CH3COO': 'P', 'UO2|CO3': 'N', 'UO2|PO4': 'N',
   'N2H5|OH1': 'P', 'N2H5|Cl1': 'P', 'N2H5|Br1': 'P', 'N2H5|NO3': 'P', 'N2H5|SO4': 'P', 'N2H5|ClO4': 'P',
 
-  // Oxides & additional anions
-  'H1|O2': 'W', 'Li1|O2': 'R', 'K1|O2': 'R', 'Na1|O2': 'R', 'Rb1|O2': 'R', 'Cs1|O2': 'R',
-  'Ba2|O2': 'R', 'Ca2|O2': 'R', 'Sr2|O2': 'R', 'Mg2|O2': 'N', 'Al3|O2': 'N',
-  'Cr3|O2': 'N', 'Mn2|O2': 'N', 'Co2|O2': 'N', 'Ni2|O2': 'N', 'Cd2|O2': 'N',
-  'Sn2|O2': 'N', 'Sn4|O2': 'N', 'Bi3|O2': 'N',
-  'Fe2|O2': 'N', 'Fe3|O2': 'N', 'Cu2|O2': 'N', 'Zn2|O2': 'N', 'Ag1|O2': 'N', 'Hg2|O2': 'N', 'Pb2|O2': 'N',
+  // Oxide, nitride, hydride, peroxide and formal borate entries are classified
+  // only by exact named-phase records below or explicit exceptions.
   'H1|CN1': 'P', 'Li1|CN1': 'P', 'K1|CN1': 'P', 'Na1|CN1': 'P', 'NH4|CN1': 'P',
   'Ba2|CN1': 'P', 'Ca2|CN1': 'P', 'Ag1|CN1': 'N', 'Cu1|CN1': 'N', 'Zn2|CN1': 'N',
   'H1|SCN1': 'P', 'K1|SCN1': 'P', 'Na1|SCN1': 'P', 'NH4|SCN1': 'P', 'Fe3|SCN1': 'P', 'Ag1|SCN1': 'N', 'Cu1|SCN1': 'N',
   'H1|C2O4': 'P', 'K1|C2O4': 'P', 'Na1|C2O4': 'P', 'NH4|C2O4': 'P', 'Ca2|C2O4': 'N', 'Ba2|C2O4': 'N', 'Mg2|C2O4': 'M',
   'Na1|S2O3': 'P', 'K1|S2O3': 'P', 'Ag1|S2O3': 'R', 'Ba2|S2O3': 'M',
-  'Na1|BO3': 'P', 'K1|BO3': 'P', 'Ca2|BO3': 'N', 'Ba2|BO3': 'N',
-
   // Nitrides (N3-)
-  'H1|N3': 'P', 'Li1|N3': 'R', 'Na1|N3': 'R', 'K1|N3': 'R', 'Rb1|N3': 'R', 'Cs1|N3': 'R',
-  'Ba2|N3': 'R', 'Ca2|N3': 'R', 'Sr2|N3': 'R', 'Mg2|N3': 'R', 'Al3|N3': 'R',
-  'Cr3|N3': 'N', 'Fe2|N3': 'N', 'Fe3|N3': 'N', 'Mn2|N3': 'N', 'Zn2|N3': 'R',
-  'Cu2|N3': 'R', 'Ag1|N3': 'R', 'Ti3|N3': 'N', 'Ti4|N3': 'N',
-  'Ga3|N3': 'N', 'In3|N3': 'N', 'Zr4|N3': 'N', 'Ni2|N3': 'N', 'Co2|N3': 'N',
+  'Li1|N3': 'R', 'Na1|N3': 'R', 'Ca2|N3': 'R', 'Mg2|N3': 'R', 'Al3|N3': 'R',
 
   // Hydrides (H-)
-  'H1|Hminus': 'R', 'Li1|Hminus': 'R', 'Na1|Hminus': 'R', 'K1|Hminus': 'R', 'Rb1|Hminus': 'R', 'Cs1|Hminus': 'R',
-  'Ba2|Hminus': 'R', 'Ca2|Hminus': 'R', 'Sr2|Hminus': 'R', 'Mg2|Hminus': 'R', 'Al3|Hminus': 'R',
-  'Cu1|Hminus': 'R', 'Cu2|Hminus': 'R',
+  'Li1|Hminus': 'R', 'Na1|Hminus': 'R', 'K1|Hminus': 'R',
+  'Ba2|Hminus': 'R', 'Ca2|Hminus': 'R', 'Al3|Hminus': 'R',
 
   // Carbides / Acetylides (C2 2-)
-  'H1|C2_carbide': 'P', 'Li1|C2_carbide': 'R', 'Na1|C2_carbide': 'R', 'K1|C2_carbide': 'R',
-  'Ba2|C2_carbide': 'R', 'Ca2|C2_carbide': 'R', 'Sr2|C2_carbide': 'R', 'Mg2|C2_carbide': 'R',
-  'Al3|C2_carbide': 'R', 'Ag1|C2_carbide': 'N', 'Cu1|C2_carbide': 'N',
+  'Ca2|C2_carbide': 'R',
 
   // Phosphides (P3-)
-  'H1|P3': 'M', 'Li1|P3': 'R', 'Na1|P3': 'R', 'K1|P3': 'R', 'Rb1|P3': 'R', 'Cs1|P3': 'R',
-  'Ba2|P3': 'R', 'Ca2|P3': 'R', 'Sr2|P3': 'R', 'Mg2|P3': 'R', 'Al3|P3': 'R',
-  'Zn2|P3': 'R', 'Cd2|P3': 'R', 'Mn2|P3': 'N', 'Cr3|P3': 'N', 'Fe2|P3': 'N', 'Fe3|P3': 'N', 'Cu2|P3': 'N',
-  'Ga3|P3': 'N', 'In3|P3': 'N', 'Ni2|P3': 'N', 'Co2|P3': 'N', 'Ti3|P3': 'N', 'Ti4|P3': 'N',
+  'Li1|P3': 'R', 'Na1|P3': 'R', 'K1|P3': 'R',
+  'Ba2|P3': 'R', 'Ca2|P3': 'R', 'Mg2|P3': 'R', 'Al3|P3': 'R', 'Zn2|P3': 'R',
 
   // Azides (N3-)
   'H1|N3_azide': 'P', 'Li1|N3_azide': 'P', 'Na1|N3_azide': 'P', 'K1|N3_azide': 'P', 'Rb1|N3_azide': 'P', 'Cs1|N3_azide': 'P', 'NH4|N3_azide': 'P',
@@ -1014,8 +1082,7 @@ const SUPPLEMENTARY_SOLUBILITY: Readonly<Record<string, SolubilityStatus>> = {
   'Ag1|N3_azide': 'N', 'Pb2|N3_azide': 'N', 'Cu2|N3_azide': 'N', 'Hg1|N3_azide': 'N', 'Hg2|N3_azide': 'M',
 
   // Peroxides (O2 2-)
-  'H1|O2_peroxide': 'P', 'Li1|O2_peroxide': 'R', 'Na1|O2_peroxide': 'R', 'K1|O2_peroxide': 'R', 'Rb1|O2_peroxide': 'R', 'Cs1|O2_peroxide': 'R',
-  'Ba2|O2_peroxide': 'M', 'Ca2|O2_peroxide': 'M', 'Sr2|O2_peroxide': 'M', 'Mg2|O2_peroxide': 'N',
+  'H1|O2_peroxide': 'P',
 
   // Formates (HCOO-)
   'H1|HCOO': 'P', 'Li1|HCOO': 'P', 'Na1|HCOO': 'P', 'K1|HCOO': 'P', 'Rb1|HCOO': 'P', 'Cs1|HCOO': 'P', 'NH4|HCOO': 'P',
@@ -1048,10 +1115,10 @@ const SUPPLEMENTARY_SOLUBILITY: Readonly<Record<string, SolubilityStatus>> = {
   'Cd2|C2O4': 'N', 'Cd2|SiO3': 'N', 'Cd2|CN1': 'P', 'Cd2|SCN1': 'M', 'Cd2|Cr2O7': 'P', 'Cd2|NO2': 'P', 'Cd2|S2O3': 'M',
   'Co2|C2O4': 'N', 'Co2|CN1': 'N', 'Co2|SCN1': 'P', 'Co2|SiO3': 'N', 'Co2|ClO1': 'R', 'Co2|S2O3': 'P',
   'Ni2|C2O4': 'N', 'Ni2|CN1': 'N', 'Ni2|SCN1': 'P', 'Ni2|SiO3': 'N', 'Ni2|S2O3': 'P',
-  'Cr2|F1': 'P', 'Cr2|S2': 'R', 'Cr2|CO3': 'N', 'Cr2|CH3COO': 'M', 'Cr2|O2': 'N',
-  'Rb1|CN1': 'P', 'Rb1|SCN1': 'P', 'Rb1|C2O4': 'P', 'Rb1|S2O3': 'P', 'Rb1|BO3': 'P', 'Rb1|C2_carbide': 'R',
-  'Cs1|CN1': 'P', 'Cs1|SCN1': 'P', 'Cs1|C2O4': 'P', 'Cs1|S2O3': 'P', 'Cs1|BO3': 'P', 'Cs1|C2_carbide': 'R',
-  'Be2|C2O4': 'P', 'Be2|Cr2O7': 'P', 'Be2|CrO4': 'R', 'Be2|SiO3': 'N', 'Be2|NO2': 'R', 'Be2|SO3': 'R', 'Be2|C2_carbide': 'R',
+  'Cr2|F1': 'P', 'Cr2|S2': 'R', 'Cr2|CO3': 'N', 'Cr2|CH3COO': 'M',
+  'Rb1|CN1': 'P', 'Rb1|SCN1': 'P', 'Rb1|C2O4': 'P', 'Rb1|S2O3': 'P',
+  'Cs1|CN1': 'P', 'Cs1|SCN1': 'P', 'Cs1|C2O4': 'P', 'Cs1|S2O3': 'P',
+  'Be2|C2O4': 'P', 'Be2|Cr2O7': 'P', 'Be2|CrO4': 'R', 'Be2|SiO3': 'N', 'Be2|NO2': 'R', 'Be2|SO3': 'R',
   'Ga3|C2O4': 'M', 'Ga3|SiO3': 'N', 'Ga3|CrO4': 'R', 'In3|Se2': 'N', 'In3|Te2': 'N', 'In3|ClO3': 'P',
   'Tl1|SO3': 'M', 'Tl1|HSO4': 'P', 'Tl1|NO2': 'P', 'Tl1|HCO3': 'P', 'Tl1|CH3COO': 'P', 'Tl1|Cr2O7': 'N', 'Tl1|ClO3': 'P', 'Tl1|CN1': 'P', 'Tl1|SCN1': 'M', 'Tl1|C2O4': 'P',
   'VO|F1': 'P', 'VO|Br1': 'P', 'VO|ClO4': 'P', 'VO|C2O4': 'P', 'Bi3|F1': 'N', 'Bi3|CO3': 'R',
@@ -1132,37 +1199,33 @@ const SUPPLEMENTARY_SOLUBILITY: Readonly<Record<string, SolubilityStatus>> = {
   // Ferrate(VI) (FeO4 2-) - Iron +6
   'H1|FeO4': 'R', 'Li1|FeO4': 'P', 'Na1|FeO4': 'P', 'K1|FeO4': 'P', 'Rb1|FeO4': 'P', 'Cs1|FeO4': 'P', 'NH4|FeO4': 'R',
   'Ba2|FeO4': 'N', 'Ca2|FeO4': 'M', 'Sr2|FeO4': 'N', 'Mg2|FeO4': 'M', 'Al3|FeO4': 'R',
-  'Cr3|FeO4': 'R', 'Fe2|FeO4': 'R', 'Fe3|FeO4': 'R', 'Mn2|FeO4': 'R', 'Zn2|FeO4': 'R',
+  'Cr3|FeO4': 'R', 'Fe2|FeO4': 'R', 'Fe3|FeO4': 'R', 'Mn2|FeO4': 'R',
   'Ag1|FeO4': 'N', 'Hg2|FeO4': 'R', 'Pb2|FeO4': 'N', 'Sn2|FeO4': 'R', 'Cu2|FeO4': 'R',
 
-  // Iron(VI) cation (Fe6+) - Iron +6
-  'Fe6|OH1': 'R', 'Fe6|F1': 'R', 'Fe6|Cl1': 'R', 'Fe6|Br1': 'R', 'Fe6|I1': 'R',
-  'Fe6|S2': 'R', 'Fe6|HS1': 'R', 'Fe6|SO3': 'R', 'Fe6|HSO3': 'R', 'Fe6|SO4': 'R',
-  'Fe6|HSO4': 'R', 'Fe6|NO3': 'R', 'Fe6|NO2': 'R', 'Fe6|PO4': 'R', 'Fe6|HPO4': 'R',
-  'Fe6|H2PO4': 'R', 'Fe6|CO3': 'R', 'Fe6|HCO3': 'R', 'Fe6|CH3COO': 'R', 'Fe6|SiO3': 'R',
-  'Fe6|MnO4': 'R', 'Fe6|Cr2O7': 'R', 'Fe6|CrO4': 'R', 'Fe6|ClO3': 'R', 'Fe6|ClO4': 'R',
-  'Fe6|O2': 'R',
 };
 
 interface ExceptionEntry {
   readonly status: SolubilityStatus;
   readonly reason: string;
+  readonly productFormula?: string;
 }
 
-// Explicit deterministic exception layer evaluated before general matrix rules.
+// Explicit deterministic exceptions for pairs outside the official FIPI grid.
 const SOLUBILITY_EXCEPTIONS: Readonly<Record<string, ExceptionEntry>> = {
-  'H1|OH1': { status: 'W', reason: 'Протон и гидроксид-ион образуют воду (H₂O)' },
+  'Cu1|NO3': {
+    status: 'R',
+    reason: 'Простая фаза нитрата меди(I) CuNO₃ нестабильна; описанные твёрдые Cu(I)-нитратные соединения изолируют как комплексы, стабилизированные донорными лигандами в координационной сфере. Такие лиганд-стабилизированные комплексы не эквивалентны простой паре Cu⁺ / NO₃⁻ в этой матрице.',
+  },
   'H1|O2': { status: 'W', reason: 'Водород с оксидом в воде соответствует H₂O' },
   'H1|Hminus': { status: 'R', reason: 'Окислительно-восстановительное взаимодействие H⁺ + H⁻ → H₂↑' },
+  'H1|N3': { status: 'R', reason: 'Протонирование формального нитрид-иона приводит к образованию аммиака NH₃; это реакция, а не растворение водного нитрида', productFormula: 'NH₃' },
+  'H1|P3': { status: 'R', reason: 'Кислота протонирует фосфид с образованием нейтрального газообразного фосфина PH₃; это реакция, а не образование растворимой соли', productFormula: 'PH₃' },
+  'H1|C2_carbide': { status: 'R', reason: 'Ацетиленид-ион протонируется до нейтрального газообразного ацетилена C₂H₂; это реакция, а не растворение соли', productFormula: 'C₂H₂' },
+  'Al3|C4_methanide': { status: 'R', reason: 'Карбид алюминия Al₄C₃ гидролизуется водой с образованием метана CH₄ и гидроксида алюминия', productFormula: 'CH₄' },
+  'PH4|Cl1': { status: 'R', reason: 'Хлорид фосфония PH₄Cl разлагается в воде с выделением PH₃ и образованием кислой среды', productFormula: 'PH₃' },
+  'PH4|I1': { status: 'R', reason: 'Иодид фосфония PH₄I гидролизуется водой с выделением PH₃ и образованием HI', productFormula: 'PH₃' },
   'H1|FeO4': { status: 'R', reason: 'В кислой среде феррат-ион FeO₄²⁻ быстро восстанавливается с выделением O₂↑' },
   'Fe2|FeO4': { status: 'R', reason: 'Внутримолекулярное окислительно-восстановительное взаимодействие Fe²⁺ + FeO₄²⁻' },
-  'Ag1|OH1': { status: 'R', reason: 'Неустойчивый AgOH мгновенно разлагается на тёмно-бурый Ag₂O и H₂O' },
-  'Hg2|OH1': { status: 'R', reason: 'Hg(OH)₂ не выделяется и разлагается до жёлтого HgO и H₂O' },
-  'Fe3|CO3': { status: 'R', reason: 'Полный необратимый гидролиз с образованием осадка Fe(OH)₃ и CO₂' },
-  'Fe3|S2': { status: 'R', reason: 'Окислительно-восстановительное взаимодействие и гидролиз в воде' },
-  'Al3|S2': { status: 'R', reason: 'Полный необратимый гидролиз Al₂S₃ с выделением H₂S и Al(OH)₃' },
-  'Cr3|S2': { status: 'R', reason: 'Полный необратимый гидролиз Cr₂S₃ с выделением H₂S и Cr(OH)₃' },
-  'Sn2|NO3': { status: 'R', reason: 'Соединение подвергается гидролизу / окислению в водной среде' },
 };
 
 interface PrecipitateInfo {
@@ -1226,11 +1289,8 @@ export const PRECIPITATES: Readonly<Record<string, PrecipitateInfo>> = {
   'Ag1|PO4': { color: '#E7D75D', note: 'Ag₃PO₄; жёлтый осадок' },
   'Cu2|PO4': { color: '#6F98C9', note: 'Cu₃(PO₄)₂; голубой осадок' },
   'H1|SiO3': { color: '#F5F4EF', note: 'H₂SiO₃; белый студенистый осадок' },
-  'Cu1|O2': { color: '#B84B2D', note: 'Cu₂O; кирпично-красный осадок' },
   'Hg1|Cl1': { color: '#F5F4EF', note: 'Hg₂Cl₂; белый кристаллический осадок (каломель)' },
   'Hg1|I1': { color: '#9DA159', note: 'Hg₂I₂; жёлто-зелёный осадок' },
-  'As3|S2': { color: '#E8C538', note: 'As₂S₃; лимонно-жёлтый осадок' },
-  'Sb3|S2': { color: '#D66936', note: 'Sb₂S₃; оранжево-красный осадок' },
   'Tl1|I1': { color: '#E8C538', note: 'TlI; жёлтый осадок' },
   'UO2|OH1': { color: '#E8D246', note: 'UO₂(OH)₂; жёлтый осадок' },
   'Li1|Hminus': { color: '#F5F4EF', note: 'LiH; разлагается водой с выделением H₂', productFormula: 'H₂' },
@@ -1245,8 +1305,6 @@ export const PRECIPITATES: Readonly<Record<string, PrecipitateInfo>> = {
   'Ca2|N3': { color: '#994433', note: 'Ca₃N₂; гидролизуется водой с выделением NH₃', productFormula: 'NH₃' },
   'Al3|N3': { color: '#F5F4EF', note: 'AlN; гидролизуется влагой/горячей водой до Al(OH)₃ и NH₃', productFormula: 'NH₃' },
   'Ca2|C2_carbide': { color: '#777777', note: 'CaC₂; гидролиз с выделением ацетилена C₂H₂', productFormula: 'C₂H₂' },
-  'Ag1|C2_carbide': { color: '#C4C4C4', note: 'Ag₂C₂; серый осадок ацетиленида серебра' },
-  'Cu1|C2_carbide': { color: '#883322', note: 'Cu₂C₂; красно-коричневый осадок ацетиленида меди(I)' },
   'Ca2|P3': { color: '#777777', note: 'Ca₃P₂; гидролизуется водой с выделением фосфина PH₃↑', productFormula: 'PH₃' },
   'Al3|P3': { color: '#A09D94', note: 'AlP (фостоксин); гидролизуется водой с выделением фосфина PH₃↑', productFormula: 'PH₃' },
   'Mg2|P3': { color: '#E8E4D9', note: 'Mg₃P₂; гидролиз с выделением фосфина PH₃↑', productFormula: 'PH₃' },
@@ -1255,8 +1313,6 @@ export const PRECIPITATES: Readonly<Record<string, PrecipitateInfo>> = {
   'K1|P3': { color: '#F5F4EF', note: 'K₃P; бурно разлагается водой с выделением фосфина PH₃↑', productFormula: 'PH₃' },
   'Li1|P3': { color: '#F5F4EF', note: 'Li₃P; бурно разлагается водой с выделением фосфина PH₃↑', productFormula: 'PH₃' },
   'Ba2|P3': { color: '#F5F4EF', note: 'Ba₃P₂; разлагается водой с выделением фосфина PH₃↑', productFormula: 'PH₃' },
-  'Fe2|P3': { color: '#2B2B2B', note: 'Fe₃P / Fe₂P; чёрный нерастворимый фосфид железа' },
-  'Cu2|P3': { color: '#2B2B2B', note: 'Cu₃P₂; чёрный нерастворимый осадок фосфида меди(II)' },
   'Ag1|N3_azide': { color: '#F5F4EF', note: 'AgN₃; белый творожистый осадок азида серебра' },
   'Pb2|N3_azide': { color: '#F5F4EF', note: 'Pb(N₃)₂; белый кристаллический осадок азида свинца' },
   'Cu2|N3_azide': { color: '#4B2E1E', note: 'Cu(N₃)₂; тёмно-коричневый осадок азида меди(II)' },
@@ -1277,12 +1333,6 @@ export const PRECIPITATES: Readonly<Record<string, PrecipitateInfo>> = {
   'Ag1|FeO4': { color: '#442222', note: 'Ag₂FeO₄; тёмно-коричневый осадок феррата серебра' },
   'Pb2|FeO4': { color: '#553333', note: 'PbFeO₄; тёмно-красный осадок феррата свинца' },
   'Fe2|FeO4': { color: '#884433', note: 'Fe[FeO₄]; окислительно-восстановительный распад до Fe(OH)₃', productFormula: 'Fe(OH)₃' },
-  'Fe6|OH1': { color: '#9C5937', note: 'Fe(OH)₆ не существует; распадается до Fe(OH)₃ и O₂↑', productFormula: 'Fe(OH)₃' },
-  'Fe6|O2': { color: '#552222', note: 'FeO₃ не выделяется; распадается до Fe₂O₃ и O₂↑', productFormula: 'O₂' },
-  'Ga3|N3': { color: '#D4C8B8', note: 'GaN; нитрид галлия, устойчив к воде' },
-  'In3|N3': { color: '#B83322', note: 'InN; нитрид индия, нерастворим в воде' },
-  'Ti3|N3': { color: '#C8A832', note: 'TiN; нитрид титана, золотисто-жёлтый кристалл' },
-  'Ga3|P3': { color: '#E89933', note: 'GaP; фосфид галлия, жёлто-оранжевый кристалл' },
   'H1|S2O7': { color: '#F5F4EF', note: 'H₂S₂O₇ (олеум); энергично гидролизуется водой до H₂SO₄', productFormula: 'H₂SO₄' },
   'K1|S2O7': { color: '#F5F4EF', note: 'K₂S₂O₇; гидролизуется водой до KHSO₄', productFormula: 'KHSO₄' },
   'Na1|S2O7': { color: '#F5F4EF', note: 'Na₂S₂O₇; гидролизуется водой до NaHSO₄', productFormula: 'NaHSO₄' },
@@ -1314,7 +1364,7 @@ export const TRIVIAL_NAMES: Readonly<Record<string, string>> = {
   'K1|Cr2O7': 'хромпик калиевый',
   'K1|MnO4': 'марганцовка',
   'K1|ClO3': 'бертолетова соль',
-  'Na1|SO4': 'глауберова соль (мирабилит)',
+  'Na1|SO4': 'тенардит (безводный сульфат натрия)',
   'Na1|SiO3': 'растворимое стекло (силикатный клей)',
   'K1|SiO3': 'жидкое калийное стекло',
   'Na1|S2O3': 'гипосульфит (антихлор)',
@@ -1323,7 +1373,7 @@ export const TRIVIAL_NAMES: Readonly<Record<string, string>> = {
   'H1|SO5': 'кислота Каро (пероксомоносерная кислота)',
   'NH4|S2O8': 'персульфат аммония',
   'K1|S2O8': 'персульфат калия',
-  'K1|HF2': 'бифторид калия (соль Фреми)',
+  'K1|HF2': 'бифторид калия',
   'Na1|S2O4': 'дитионит натрия (восстановитель для кубовых красителей)',
   'H1|H2PO2': 'фосфорноватистая кислота',
   'H1|HPO3': 'фосфористая кислота',
@@ -1334,21 +1384,21 @@ export const TRIVIAL_NAMES: Readonly<Record<string, string>> = {
   'Ca2|O2': 'негашёная известь (кипелка)',
   'Ca2|OH1': 'гашёная известь (пушонка, известковое молоко)',
   'Ca2|CO3': 'мел, мрамор, известняк',
-  'Ca2|SO4': 'гипс (алебастр)',
+  'Ca2|SO4': 'ангидрит (безводный сульфат кальция)',
   'Ca2|PO4': 'фосфорит, костяная мука',
   'Ca2|F1': 'плавиковый шпат (флюорит)',
   'Ba2|SO4': 'барит (тяжёлый шпат)',
   'Ba2|OH1': 'баритовая вода',
   'Mg2|OH1': 'магнезиальное молоко',
-  'Mg2|SO4': 'горькая (английская) соль',
+  'Mg2|SO4': 'безводный сульфат магния',
   'Mg2|CO3': 'магнезит',
   'Mg2|O2': 'жжёная магнезия',
   'Al3|O2': 'корунд (глинозём)',
-  'Cu2|SO4': 'медный купорос (кристаллогидрат)',
-  'Fe2|SO4': 'железный купорос (кристаллогидрат)',
-  'Zn2|SO4': 'цинковый купорос (кристаллогидрат)',
-  'Co2|SO4': 'кобальтовый купорос',
-  'Ni2|SO4': 'никелевый купорос',
+  'Cu2|SO4': 'медный купорос — пентагидрат CuSO₄·5H₂O; в матрице указан безводный CuSO₄',
+  'Fe2|SO4': 'безводный сульфат железа(II)',
+  'Zn2|SO4': 'безводный сульфат цинка',
+  'Co2|SO4': 'сульфат кобальта(II)',
+  'Ni2|SO4': 'сульфат никеля(II)',
   'Cu2|CO3': 'малахит (основной карбонат)',
   'Fe2|CO3': 'сидерит (железный шпат)',
   'Zn2|S2': 'цинковая обманка (сфалерит)',
@@ -1364,8 +1414,6 @@ export const TRIVIAL_NAMES: Readonly<Record<string, string>> = {
   'Ag1|Cl1': 'роговое серебро (хлораргирит)',
   'Cu1|O2': 'куприт',
   'Sn4|S2': 'муссивное золото',
-  'As3|S2': 'аурипигмент',
-  'Sb3|S2': 'сурьмяный блеск (антимонит)',
   'H1|Cl1': 'соляная кислота',
   'H1|NO3': 'азотная кислота («крепкая водка»)',
   'H1|SO4': 'серная кислота (купоросное масло)',
@@ -1380,12 +1428,14 @@ export const TRIVIAL_NAMES: Readonly<Record<string, string>> = {
   'Ca2|Hminus': 'гидролит (гидрид кальция)',
   'Li1|Hminus': 'гидрид лития',
   'H1|N3': 'аммиак (водный раствор)',
-  'H1|P3': 'фосфин (фосфористый водород, PH₃)',
   'Ca2|P3': 'фосфид кальция (источник фосфина)',
   'Zn2|P3': 'фосфид цинка (родентицид)',
   'Al3|P3': 'фосфид алюминия (фостоксин)',
   'H1|C2_carbide': 'ацетилен',
   'Ca2|C2_carbide': 'карбид кальция',
+  'Al3|C4_methanide': 'карбид алюминия (Al₄C₃)',
+  'PH4|Cl1': 'хлорид фосфония',
+  'PH4|I1': 'иодид фосфония',
   'H1|O2_peroxide': 'пероксид водорода (перекись)',
   'Na1|O2_peroxide': 'пероксид натрия',
   'Ba2|O2_peroxide': 'пероксид бария',
@@ -1412,8 +1462,8 @@ export const TRIVIAL_NAMES: Readonly<Record<string, string>> = {
 export const STATUS_META: Readonly<Record<SolubilityStatus, { mark: string; label: string; description: string }>> = {
   P: { mark: 'Р', label: 'Растворимо', description: 'Растворяется: более 1 г на 100 г H₂O' },
   M: { mark: 'М', label: 'Малорастворимо', description: 'Мало растворяется: от 0,1 г до 1 г на 100 г H₂O' },
-  N: { mark: 'Н', label: 'Нерастворимо', description: 'Не растворяется: менее 0,01 г на 1000 г H₂O' },
-  R: { mark: '—', label: 'Разлагается', description: 'В водной среде разлагается или не существует' },
+  N: { mark: 'Н', label: 'Практически нерастворимо', description: 'Практически не растворяется: менее 0,1 г на 100 г H₂O' },
+  R: { mark: '—', label: 'Не выделяется из раствора / не существует', description: 'Не может быть выделено из водного раствора или не существует' },
   U: { mark: '?', label: 'Нет данных', description: 'Нет достоверных сведений о существовании соединения' },
   W: { mark: '', label: 'Вода (пустая ячейка)', description: 'В таблице растворимости клетка H⁺ + OH⁻ оставляется пустой' },
 };
@@ -1422,8 +1472,8 @@ const CATION_MAP: ReadonlyMap<string, Cation> = new Map(CATIONS.map((c) => [c.id
 const ANION_MAP: ReadonlyMap<string, Anion> = new Map(ANIONS.map((a) => [a.id, a]));
 
 export function isFormulaPolyatomic(formula: string): boolean {
-  const cleaned = formula.trim();
-  return /(?:[A-Z].*[A-Z]|\d)/.test(cleaned);
+  const parsed = parseFormulaStructure(formula);
+  return parsed !== null && parsed.atomCount > 1;
 }
 
 export function createCustomIonId(kind: 'cation' | 'anion'): string {
@@ -1472,15 +1522,15 @@ export function validateCustomIon(input: {
 }): CustomIonValidationResult {
   const name = stripControlChars(input.name).trim().slice(0, 60);
   const formula = stripControlChars(input.formula).trim();
-  const absCharge = Math.trunc(Math.abs(input.charge));
+  const absCharge = Math.abs(input.charge);
 
   if (!name) {
     return { ok: false, error: 'Укажите название иона' };
   }
-  if (!/^[A-Za-z0-9()]{1,24}$/.test(formula) || !/[A-Za-z]/.test(formula)) {
-    return { ok: false, error: 'Формула должна содержать только латинские буквы, цифры и скобки' };
+  if (!parseFormulaStructure(formula)) {
+    return { ok: false, error: 'Формула содержит неизвестный элемент или имеет неверную структуру' };
   }
-  if (!Number.isInteger(absCharge) || absCharge < 1 || absCharge > 8) {
+  if (!Number.isFinite(input.charge) || !Number.isInteger(input.charge) || absCharge < 1 || absCharge > 8) {
     return { ok: false, error: 'Заряд должен быть целым числом от 1 до 8' };
   }
 
@@ -1535,25 +1585,145 @@ export function gcd(a: number, b: number): number {
   return x;
 }
 
+const ELEMENT_SYMBOLS = new Set([
+  'H', 'He', 'Li', 'Be', 'B', 'C', 'N', 'O', 'F', 'Ne', 'Na', 'Mg', 'Al', 'Si', 'P', 'S', 'Cl', 'Ar',
+  'K', 'Ca', 'Sc', 'Ti', 'V', 'Cr', 'Mn', 'Fe', 'Co', 'Ni', 'Cu', 'Zn', 'Ga', 'Ge', 'As', 'Se', 'Br', 'Kr',
+  'Rb', 'Sr', 'Y', 'Zr', 'Nb', 'Mo', 'Tc', 'Ru', 'Rh', 'Pd', 'Ag', 'Cd', 'In', 'Sn', 'Sb', 'Te', 'I', 'Xe',
+  'Cs', 'Ba', 'La', 'Ce', 'Pr', 'Nd', 'Pm', 'Sm', 'Eu', 'Gd', 'Tb', 'Dy', 'Ho', 'Er', 'Tm', 'Yb', 'Lu',
+  'Hf', 'Ta', 'W', 'Re', 'Os', 'Ir', 'Pt', 'Au', 'Hg', 'Tl', 'Pb', 'Bi', 'Po', 'At', 'Rn', 'Fr', 'Ra',
+  'Ac', 'Th', 'Pa', 'U', 'Np', 'Pu', 'Am', 'Cm', 'Bk', 'Cf', 'Es', 'Fm', 'Md', 'No', 'Lr', 'Rf', 'Db',
+  'Sg', 'Bh', 'Hs', 'Mt', 'Ds', 'Rg', 'Cn', 'Nh', 'Fl', 'Mc', 'Lv', 'Ts', 'Og',
+]);
+
+interface ParsedFormula {
+  readonly tokens: readonly FormulaToken[];
+  readonly atomCount: number;
+}
+
+interface SolubilityMeasurementSource {
+  readonly title: string;
+  readonly publisher: string;
+  readonly edition: string;
+  readonly pageOrTable: string;
+  readonly citation: string;
+  readonly url: string;
+}
+
+interface SourcedSolubilityMeasurement {
+  readonly value: number | 'miscible';
+  readonly units: 'г / 100 г H₂O' | 'г / 100 г насыщенного раствора';
+  readonly medium: 'water';
+  readonly temperatureC: number;
+  readonly phaseDescription: string;
+  readonly source: SolubilityMeasurementSource;
+}
+
+/** Validates element symbols, integer subscripts and balanced parenthesized groups. */
+function parseFormulaStructure(formula: string): ParsedFormula | null {
+  const cleaned = formula.trim();
+  if (!/^[A-Za-z0-9()]{1,24}$/.test(cleaned)) {
+    return null;
+  }
+
+  let index = 0;
+  const readMultiplier = (): number | null => {
+    const start = index;
+    while (index < cleaned.length && /[0-9]/.test(cleaned[index])) {
+      index += 1;
+    }
+    if (start === index) {
+      return 1;
+    }
+    const raw = cleaned.slice(start, index);
+    const value = Number(raw);
+    if (raw.startsWith('0') || !Number.isSafeInteger(value) || value < 1 || value > 9999) {
+      return null;
+    }
+    return value;
+  };
+
+  const parseSequence = (insideGroup: boolean): ParsedFormula | null => {
+    const tokens: FormulaToken[] = [];
+    let textRun = '';
+    let atomCount = 0;
+    const flush = (sub?: number): void => {
+      if (textRun) {
+        tokens.push(sub && sub > 1 ? { text: textRun, sub: String(sub) } : { text: textRun });
+        textRun = '';
+      }
+    };
+
+    while (index < cleaned.length) {
+      const current = cleaned[index];
+      if (current === ')') {
+        if (!insideGroup) {
+          return null;
+        }
+        flush();
+        index += 1;
+        return { tokens, atomCount };
+      }
+
+      if (current === '(') {
+        flush();
+        index += 1;
+        const nested = parseSequence(true);
+        if (!nested || nested.atomCount === 0) {
+          return null;
+        }
+        const multiplier = readMultiplier();
+        if (multiplier === null) {
+          return null;
+        }
+        tokens.push(
+          { text: '(' },
+          ...nested.tokens,
+          multiplier > 1 ? { text: ')', sub: String(multiplier) } : { text: ')' },
+        );
+        atomCount += nested.atomCount * multiplier;
+        continue;
+      }
+
+      if (current < 'A' || current > 'Z') {
+        return null;
+      }
+      let symbol = current;
+      index += 1;
+      if (index < cleaned.length && cleaned[index] >= 'a' && cleaned[index] <= 'z') {
+        symbol += cleaned[index];
+        index += 1;
+      }
+      if (!ELEMENT_SYMBOLS.has(symbol)) {
+        return null;
+      }
+      textRun += symbol;
+      const multiplier = readMultiplier();
+      if (multiplier === null) {
+        return null;
+      }
+      atomCount += multiplier;
+      if (multiplier > 1) {
+        flush(multiplier);
+      }
+    }
+
+    if (insideGroup) {
+      return null;
+    }
+    flush();
+    return atomCount > 0 ? { tokens, atomCount } : null;
+  };
+
+  const parsed = parseSequence(false);
+  return parsed && index === cleaned.length ? parsed : null;
+}
+
 /**
  * Parses a chemical ion formula like "SO4", "CH3COO", "Cr2O7", "Fe"
  * into structured FormulaToken elements without raw string HTML generation.
  */
 export function parseFormulaTokens(formula: string): readonly FormulaToken[] {
-  const cleaned = formula.trim();
-  if (!cleaned || !/^[A-Za-z0-9()]+$/.test(cleaned)) {
-    return [];
-  }
-  const tokens: FormulaToken[] = [];
-  const regex = /([A-Za-z()]+)(\d*)/g;
-  let match: RegExpExecArray | null = regex.exec(cleaned);
-  while (match !== null) {
-    const text = match[1];
-    const sub = match[2] || undefined;
-    tokens.push(sub ? { text, sub } : { text });
-    match = regex.exec(cleaned);
-  }
-  return tokens;
+  return parseFormulaStructure(formula)?.tokens ?? [];
 }
 
 export function formatChargeSuperscript(charge: number): string {
@@ -1626,6 +1796,16 @@ function appendIonGroup(
   }
 }
 
+function getIonPairApplicabilityError(cation: Cation, anion: Anion): string | null {
+  if (cation.allowedAnionIds && !cation.allowedAnionIds.includes(anion.id)) {
+    return `${cation.name}: для этого вида подтверждены только пары с ${cation.allowedAnionIds.join(', ')}; остальные комбинации не моделируются как соли`;
+  }
+  if (anion.allowedCationIds && !anion.allowedCationIds.includes(cation.id)) {
+    return `${anion.name}: для этого вида подтверждены только пары с ${anion.allowedCationIds.join(', ')}; остальные комбинации не моделируются как соли`;
+  }
+  return null;
+}
+
 /**
  * Generates the exact neutral compound formula from cation and anion charges
  * using GCD stoichiometry and structured FormulaToken output.
@@ -1645,6 +1825,7 @@ export function buildCompoundFormula(
       error: 'Отсутствует катион или анион',
     };
   }
+
   if (
     !Number.isInteger(cation.charge) ||
     !Number.isInteger(anion.charge) ||
@@ -1659,6 +1840,19 @@ export function buildCompoundFormula(
       anionCount: 0,
       gcdValue: 0,
       error: 'Некорректные заряды ионов',
+    };
+  }
+
+  const applicabilityError = getIonPairApplicabilityError(cation, anion);
+  if (applicabilityError) {
+    return {
+      isValid: false,
+      tokens: [],
+      plainText: '—',
+      cationCount: 0,
+      anionCount: 0,
+      gcdValue: 0,
+      error: applicabilityError,
     };
   }
 
@@ -1809,167 +2003,74 @@ export function buildCompoundFormula(
   };
 }
 
-// Curated aqueous solubilities at ~20–25 °C in g anhydrous compound per 100 g H2O.
-// Used to derive realistic normalized 0..1 scale values (1 = maximally soluble, 0 = decomposes).
-const COMPOUND_SOLUBILITY_G_PER_100G: Readonly<Record<string, number>> = {
-  // Very high solubility / miscible (P -> 0.96..1.00)
-  'H1|Cl1': 72, 'H1|Br1': 198, 'H1|I1': 234, 'H1|NO3': 250, 'H1|SO4': 250, 'H1|ClO4': 250,
-  'H1|ClO3': 200, 'H1|PO4': 250, 'H1|CH3COO': 250, 'H1|HSO4': 250, 'H1|H2PO4': 250,
-  'Zn2|Cl1': 432, 'Zn2|Br1': 471, 'Zn2|I1': 432, 'Ag1|NO3': 222, 'Ag1|F1': 182,
-  'Cs1|OH1': 300, 'Rb1|OH1': 180, 'K1|OH1': 112, 'Na1|OH1': 109, 'NH4|NO3': 192,
-  'K1|I1': 144, 'Li1|Br1': 166, 'Li1|I1': 165, 'Ca2|Br1': 143, 'Ca2|I1': 209,
-  'Mg2|I1': 140, 'Mn2|NO3': 154, 'Fe3|NO3': 138, 'Zn2|NO3': 120, 'Cu2|NO3': 138, 'Ca2|NO3': 129,
-
-  // Standard soluble salts & bases (P -> 0.76..0.95)
-  'Na1|Cl1': 35.9, 'K1|Cl1': 34.2, 'Li1|Cl1': 83.2, 'NH4|Cl1': 37.2, 'Ba2|Cl1': 35.8,
-  'Ca2|Cl1': 74.5, 'Mg2|Cl1': 54.6, 'Sr2|Cl1': 53.8, 'Al3|Cl1': 45.8, 'Fe2|Cl1': 62.5,
-  'Fe3|Cl1': 91.8, 'Cu2|Cl1': 73.0, 'Ni2|Cl1': 64.2, 'Co2|Cl1': 52.9, 'Mn2|Cl1': 73.9,
-  'Na1|NO3': 87.6, 'K1|NO3': 31.6, 'Li1|NO3': 70.1, 'Ba2|NO3': 9.0, 'Sr2|NO3': 69.5,
-  'Mg2|NO3': 69.5, 'Al3|NO3': 67.3, 'Pb2|NO3': 56.5, 'Fe2|NO3': 83.5,
-  'Na1|SO4': 19.5, 'K1|SO4': 11.1, 'Li1|SO4': 34.5, 'NH4|SO4': 75.4, 'Mg2|SO4': 35.1,
-  'Zn2|SO4': 57.7, 'Cu2|SO4': 20.7, 'Fe2|SO4': 26.3, 'Mn2|SO4': 62.9, 'Al3|SO4': 36.4,
-  'Ni2|SO4': 38.0, 'Co2|SO4': 36.2, 'Na1|CO3': 21.5, 'K1|CO3': 110.3, 'Li1|CO3': 1.3,
-  'Na1|HCO3': 9.6, 'K1|HCO3': 33.7, 'Ba2|OH1': 3.9, 'Li1|OH1': 12.8, 'Na1|F1': 4.0,
-  'K1|F1': 94.9, 'K1|ClO4': 1.7, 'K1|MnO4': 6.4, 'K1|Cr2O7': 12.2, 'Na1|CH3COO': 46.4,
-  'Pb2|CH3COO': 44.3, 'K1|Br1': 65.3, 'Na1|Br1': 90.5, 'Na1|I1': 179.0,
-
-  // Slightly soluble compounds (M: 0.1–1 g / 100 g H2O -> 0.28..0.74)
-  'Li1|F1': 0.13, 'Ba2|F1': 0.16, 'Al3|F1': 0.56, 'Ca2|OH1': 0.17, 'Sr2|OH1': 0.80,
-  'Ca2|SO4': 0.21, 'Ag1|SO4': 0.80, 'Pb2|Cl1': 0.99, 'Pb2|Br1': 0.85, 'Hg2|Br1': 0.61,
-  'Sn2|I1': 0.98, 'Mg2|SO3': 0.52, 'Zn2|SO3': 0.16, 'Ag1|NO2': 0.41, 'Pb2|HPO4': 0.14,
-  'Ba2|Cr2O7': 0.45, 'Pb2|Cr2O7': 0.35, 'Rb1|MnO4': 0.60, 'Cs1|MnO4': 0.23,
-  'Rb1|ClO4': 0.96, 'Cs1|ClO4': 0.80, 'Cd2|SO3': 0.15, 'Mg2|C2O4': 0.11, 'Ba2|S2O3': 0.21,
-
-  // Insoluble compounds (N: < 0.01 g / 1000 g H2O = < 0.001 g / 100 g H2O -> 0.01..0.24)
-  'Ba2|SO4': 0.00024, 'Sr2|SO4': 0.00095, 'Pb2|SO4': 0.00088, 'Ag1|Cl1': 0.00019,
-  'Ag1|Br1': 0.000014, 'Ag1|I1': 0.0000003, 'Pb2|I1': 0.00075, 'Hg2|I1': 0.00006,
-  'Ca2|F1': 0.00085, 'Mg2|F1': 0.00076, 'Sr2|F1': 0.00090, 'Ca2|CO3': 0.00066,
-  'Ba2|CO3': 0.00080, 'Sr2|CO3': 0.00082, 'Mg2|CO3': 0.00092, 'Mg2|OH1': 0.00069,
-  'Al3|OH1': 0.00008, 'Fe3|OH1': 0.000003, 'Fe2|OH1': 0.00015, 'Cu2|OH1': 0.00001,
-  'Zn2|OH1': 0.00004, 'Ag1|S2': 0.00000002, 'Cu2|S2': 0.00000001, 'Hg2|S2': 0.00000001,
-  'Pb2|S2': 0.00000005, 'Fe2|S2': 0.00006, 'Zn2|S2': 0.00001, 'Mn2|S2': 0.00047,
-  'Ba2|CrO4': 0.00034, 'Pb2|CrO4': 0.000007, 'Ag1|CrO4': 0.00092, 'Ca2|PO4': 0.00080,
-  'Ag1|PO4': 0.00065, 'H1|SiO3': 0.00025,
-  // Additional curated compounds
-  'Be2|Cl1': 71.5, 'Be2|SO4': 41.0, 'Tl1|Cl1': 0.33, 'Tl1|Br1': 0.0005, 'Tl1|I1': 0.00006,
-  'Tl1|SO4': 4.87, 'Tl1|NO3': 9.55, 'Hg1|Cl1': 0.0002, 'Hg1|SO4': 0.12, 'Hg1|NO3': 2.0,
-  'As3|O2': 2.05, 'La3|Cl1': 95.0, 'Ce3|Cl1': 99.0, 'UO2|NO3': 127.0,
-  'H1|HCOO': 250, 'Na1|HCOO': 97.0, 'K1|HCOO': 250, 'Ca2|HCOO': 16.6, 'Ba2|HCOO': 30.0, 'Pb2|HCOO': 1.6,
-  'Na1|N3_azide': 41.7, 'K1|N3_azide': 50.0, 'Ag1|N3_azide': 0.00079, 'Pb2|N3_azide': 0.00023,
-  'Na1|AlO2': 56.0, 'K1|AlO2': 65.0,
-  'Na1|IO3': 9.0, 'K1|IO3': 9.16, 'Ba2|IO3': 0.022, 'Ca2|IO3': 0.24, 'Ag1|IO3': 0.00004, 'Pb2|IO3': 0.00003,
-  'K1|BrO3': 6.9, 'Na1|BrO3': 36.4, 'Ba2|BrO3': 0.79, 'Ag1|BrO3': 0.18, 'Pb2|BrO3': 0.00013,
-  'Na1|ClO1': 29.3, 'K1|ClO1': 35.0, 'Ca2|ClO1': 21.0, 'Ba2|ClO1': 30.0,
-  'Na1|S2O5': 65.3, 'K1|S2O5': 45.0, 'Na1|S2O4': 25.4, 'Ca2|S2O4': 4.0,
-  'Na1|S2O6': 15.1, 'K1|S2O6': 6.6, 'Ba2|S2O6': 19.0, 'H1|S2O6': 200,
-  'Na1|S4O6': 70.0, 'K1|S4O6': 23.0, 'NH4|S2O8': 80.0, 'K1|S2O8': 5.3, 'Na1|S2O8': 70.0, 'Ba2|S2O8': 52.0,
-  'K1|HF2': 39.2, 'Na1|HF2': 3.7, 'Na1|ClO2': 39.0,
-  'K1|BrO4': 4.2, 'Na1|BrO4': 25.0, 'Ba2|BrO4': 12.0, 'Ag1|BrO4': 2.5,
-  'Na1|IO4': 14.4, 'K1|IO4': 0.45, 'Cs1|IO4': 2.1, 'NH4|IO4': 2.7, 'H1|IO6': 113.0,
-  'Na1|H2PO2': 100.0, 'K1|H2PO2': 200.0, 'Ca2|H2PO2': 16.0, 'Ba2|H2PO2': 28.0,
-  'H1|HPO3': 250.0, 'Ba2|HPO3': 0.16, 'H1|P2O7': 250.0, 'Na1|P2O7': 6.7, 'K1|P2O7': 187.0, 'Li1|P2O7': 0.0009,
-  'Na1|P3O10': 14.5, 'K1|P3O10': 190.0, 'Na1|P2O6': 1.5, 'K1|P2O6': 25.0,
-  'H1|P3': 0.031,
+// Only values with a source, temperature, phase and explicit units are retained.
+// `miscible` is an explicit qualitative state; no large finite sentinel encodes it.
+const COMPOUND_SOLUBILITY_G_PER_100G: Readonly<Record<string, SourcedSolubilityMeasurement>> = {
+  'Ba2|IO3': {
+    value: 0.03421,
+    units: 'г / 100 г H₂O',
+    medium: 'water',
+    temperatureC: 20,
+    phaseDescription: 'Кристаллический моногидрат Ba(IO₃)₂·H₂O (твёрдая фаза при 20 °C)',
+    source: {
+      title: 'Aqueous Solubility of Inorganic Compounds at Various Temperatures',
+      publisher: 'CRC Press',
+      edition: 'CRC Handbook of Chemistry and Physics, 91st ed. (2010–2011)',
+      pageOrTable: 'Table 8-113; PDF page 2; source reference 1:14',
+      citation: 'Ba(IO3)2: 0.0342 mass% at 20 °C; converted using r2 = 100w2/(1-w2) to 0.03421 g per 100 g H2O. The underlying IUPAC Solubility Data Series, vol. 14 (1983), p. 247, Table 3, identifies Ba(IO3)2·H2O as the equilibrium solid phase at 293.2 K (20.05 °C).',
+      url: 'https://diverdi.colostate.edu/all_courses/CRC%20reference%20data/solubility%20of%20inorganic%20compounds.pdf#page=2',
+    },
+  },
+  'K1|IO4': {
+    value: 0.51,
+    units: 'г / 100 г насыщенного раствора',
+    medium: 'water',
+    temperatureC: 25,
+    phaseDescription: 'Безводный кристаллический KIO₄; насыщенный раствор без добавленного KOH',
+    source: {
+      title: 'Potassium Metaperiodate (KIO4): Ternary Systems. VII. The Periodates of the Alkali Metals',
+      publisher: 'American Chemical Society',
+      edition: 'Journal of the American Chemical Society, 50(10) (1928)',
+      pageOrTable: 'p. 2682; Table II, “Solubility of KIO4 in water”; 25 °C row',
+      citation: 'KIO4: 0.510 mass% of saturated solution at 25 °C (0.51 g per 100 g saturated solution); pure water, solid phase KIO4.',
+      url: 'https://doi.org/10.1021/ja01397a013',
+    },
+  },
 };
-
-function hashPair01(key: string): number {
-  let h = 2166136261;
-  for (let i = 0; i < key.length; i += 1) {
-    h ^= key.charCodeAt(i);
-    h = Math.imul(h, 16777619);
-  }
-  return ((h >>> 0) % 1000) / 1000;
-}
 
 function formatRuDecimal(value: number, maxFractionDigits: number): string {
   return value.toFixed(maxFractionDigits).replace(/\.?0+$/, '').replace('.', ',');
 }
 
-function estimateFallbackGPer100G(
-  key: string,
-  cation: Cation,
-  anion: Anion,
-  baseStatus: SolubilityStatus,
-): number {
-  const unit = hashPair01(key);
-  if (baseStatus === 'P') {
-    let bias = 0.35;
-    if (cation.id === 'H1' || cation.id === 'K1' || cation.id === 'Na1' || cation.id === 'NH4' || cation.id === 'Cs1' || cation.id === 'Rb1') {
-      bias += 0.25;
-    }
-    if (anion.id === 'NO3' || anion.id === 'ClO4' || anion.id === 'ClO3' || anion.id === 'CH3COO' || anion.id === 'I1' || anion.id === 'Br1') {
-      bias += 0.2;
-    }
-    const factor = Math.min(0.95, Math.max(0.08, 0.2 + bias * 0.5 + unit * 0.3));
-    return Number((2.2 + Math.pow(factor, 2.2) * 140).toFixed(1));
-  }
-  if (baseStatus === 'M') {
-    const val = 0.14 + unit * 0.78;
-    return Number(val.toFixed(2));
-  }
-  // N (< 0.001 g / 100 g = < 0.01 g / 1000 g)
-  let baseN = 0.00005 + unit * 0.00085;
-  if (anion.id === 'S2' || anion.id === 'PO4') {
-    baseN *= 0.25;
-  }
-  return Number(Math.max(0.000005, Math.min(0.00096, baseN)).toFixed(6));
-}
-
 function computeQuantitativeSolubility(
   key: string,
-  cation: Cation,
-  anion: Anion,
   baseStatus: SolubilityStatus,
 ): { readonly normalizedSolubility: number | null; readonly concreteSolubility: string | null } {
-  if (baseStatus === 'W') {
+  if (baseStatus === 'W' || baseStatus === 'R') {
     return { normalizedSolubility: null, concreteSolubility: null };
   }
-  if (baseStatus === 'U') {
-    return { normalizedSolubility: null, concreteSolubility: 'нет достоверных сведений' };
-  }
-  if (baseStatus === 'R') {
-    return { normalizedSolubility: 0, concreteSolubility: 'разлагается в воде (0 г / 100 г H₂O)' };
-  }
-
   const curated = COMPOUND_SOLUBILITY_G_PER_100G[key];
-  const isCurated = curated !== undefined;
-  const gPer100g = isCurated ? curated : estimateFallbackGPer100G(key, cation, anion, baseStatus);
-  const prefix = isCurated ? '' : '~';
-
-  if (baseStatus === 'N') {
-    const gPer1000g = Math.min(0.0099, Math.max(0.0000001, gPer100g * 10));
-    // Log-map 1e-6 .. 1e-2 g/1000g smoothly into [0.01, 0.24]
-    const logVal = Math.log10(Math.max(1e-6, gPer1000g)); // -6 .. -2
-    const t = Math.max(0, Math.min(1, (logVal + 6) / 4));
-    const normalized = Math.max(0.01, Math.min(0.24, Math.round((0.01 + t * 0.23) * 100) / 100));
-    const concrete =
-      gPer1000g < 0.0001
-        ? '< 0,0001 г / 1000 г H₂O'
-        : `${prefix}${formatRuDecimal(gPer1000g, 4)} г / 1000 г H₂O`;
-    return { normalizedSolubility: normalized, concreteSolubility: concrete };
-  }
-
-  if (baseStatus === 'M') {
-    // Map 0.1..1.0 g/100g smoothly onto [0.28, 0.74], allowing curated sparingly soluble gases like PH3
-    const clamped = isCurated ? Math.max(0.01, Math.min(1.0, gPer100g)) : Math.max(0.1, Math.min(1.0, gPer100g));
-    const displayClamped = Math.max(0.1, clamped);
-    const t = Math.pow(Math.max(0, Math.log10(displayClamped) + 1), 0.55);
-    const normalized = Math.max(0.25, Math.min(0.74, Math.round((0.28 + t * 0.46) * 100) / 100));
+  if (curated === undefined) {
     return {
-      normalizedSolubility: normalized,
-      concreteSolubility: `${prefix}${formatRuDecimal(clamped, 3)} г / 100 г H₂O`,
+      normalizedSolubility: null,
+      concreteSolubility: 'нет подтверждённых количественных данных',
     };
   }
+  if (curated.value === 'miscible') {
+    return { normalizedSolubility: 1, concreteSolubility: 'смешивается с водой в любых соотношениях' };
+  }
 
-  // baseStatus === 'P' (> 1 g / 100 g H2O) -> [0.75, 1.00]
-  const clampedP = Math.max(1.05, Math.min(250, gPer100g));
-  const t = Math.log10(clampedP) / Math.log10(250);
-  const normalized = Math.max(0.75, Math.min(1.0, Math.round((0.75 + t * 0.25) * 100) / 100));
-  const concrete =
-    gPer100g >= 250
-      ? '> 200 г / 100 г H₂O (очень высокая)'
-      : `${prefix}${formatRuDecimal(gPer100g, 1)} г / 100 г H₂O`;
-  return { normalizedSolubility: normalized, concreteSolubility: concrete };
+  const min = 1e-6;
+  const max = 1000;
+  const gPer100gWater = curated.units === 'г / 100 г насыщенного раствора'
+    ? (curated.value / (100 - curated.value)) * 100
+    : curated.value;
+  const bounded = Math.max(min, Math.min(max, gPer100gWater));
+  const normalized = Math.round(((Math.log10(bounded) - Math.log10(min)) / (Math.log10(max) - Math.log10(min))) * 100) / 100;
+  return {
+    normalizedSolubility: normalized,
+    concreteSolubility: `${formatRuDecimal(curated.value, 4)} ${curated.units} при ${curated.temperatureC} °C (${curated.phaseDescription})`,
+  };
 }
 
 export function normalizeThresholds(
@@ -1995,38 +2096,6 @@ export function normalizeThresholds(
   return {
     insoluble: Math.round(insoluble * 100) / 100,
     soluble: Math.round(soluble * 100) / 100,
-  };
-}
-
-function applyThresholdToStatus(
-  baseStatus: SolubilityStatus,
-  baseDescription: string,
-  baseSource: string,
-  thresholds: SolubilityThresholds,
-  normalizedSolubility: number | null,
-): { readonly status: SolubilityStatus; readonly description: string; readonly source: string } {
-  if (
-    normalizedSolubility === null ||
-    baseStatus === 'R' ||
-    baseStatus === 'U' ||
-    baseStatus === 'W'
-  ) {
-    return { status: baseStatus, description: baseDescription, source: baseSource };
-  }
-  const computedStatus: SolubilityStatus =
-    normalizedSolubility >= thresholds.soluble
-      ? 'P'
-      : normalizedSolubility >= thresholds.insoluble
-        ? 'M'
-        : 'N';
-
-  if (computedStatus === baseStatus) {
-    return { status: baseStatus, description: baseDescription, source: baseSource };
-  }
-  return {
-    status: computedStatus,
-    description: `${STATUS_META[computedStatus].description} (пересчитано по порогам Н=${thresholds.insoluble.toFixed(2)}, Р=${thresholds.soluble.toFixed(2)})`,
-    source: `${baseSource}; пороги шкалы`,
   };
 }
 
@@ -2059,6 +2128,8 @@ export function buildSystematicName(cation: Cation, anion: Anion): string {
       'ClO3': 'хлорноватая кислота',
       'ClO4': 'хлорная кислота',
       'C2O4': 'щавелевая кислота',
+      'HC2O4': 'щавелевая кислота',
+      'NCO': 'изоциановая (циановая) кислота',
       'CN1': 'синильная (циановодородная) кислота',
       'SCN1': 'тиоциановая кислота',
       'S2O3': 'тиосерная кислота',
@@ -2067,13 +2138,14 @@ export function buildSystematicName(cation: Cation, anion: Anion): string {
       'N3': 'аммиак (тригидрид азота)',
       'Hminus': 'молекулярный водород (H₂)',
       'C2_carbide': 'ацетилен (этин)',
-      'P3': 'фосфин (тригидрид фосфора)',
+      'P3': 'фосфин (фосфан)',
       'N3_azide': 'азотистоводородная кислота',
       'O2_peroxide': 'пероксид водорода',
       'HCOO': 'муравьиная (метановая) кислота',
       'AlO2': 'гидроксид алюминия',
       'ZnO2': 'гидроксид цинка',
       'IO3': 'иодноватая кислота',
+      'IO2': 'иодистая кислота',
       'BrO3': 'бромноватая кислота',
       'ClO1': 'хлорноватистая кислота',
       'ClO2': 'хлористая кислота',
@@ -2156,10 +2228,13 @@ export function buildSystematicName(cation: Cation, anion: Anion): string {
     'BrO3': 'бромат',
     'BrO4': 'пербромат',
     'IO1': 'гипоиодит',
+    'IO2': 'иодит',
     'IO3': 'иодат',
     'IO4': 'метапериодат',
     'IO6': 'ортопериодат',
     'C2O4': 'оксалат',
+    'HC2O4': 'гидрооксалат',
+    'NCO': 'цианат',
     'CN1': 'цианид',
     'SCN1': 'тиоцианат',
     'S2O3': 'тиосульфат',
@@ -2167,7 +2242,8 @@ export function buildSystematicName(cation: Cation, anion: Anion): string {
     'O2': 'оксид',
     'N3': 'нитрид',
     'Hminus': 'гидрид',
-    'C2_carbide': 'карбид (ацетиленид)',
+    'C2_carbide': 'ацетиленид',
+    'C4_methanide': 'метанид',
     'P3': 'фосфид',
     'N3_azide': 'азид',
     'O2_peroxide': 'пероксид',
@@ -2187,6 +2263,7 @@ export function buildSystematicName(cation: Cation, anion: Anion): string {
     'Cs1': 'цезия',
     'NH4': 'аммония',
     'N2H5': 'гидразиния',
+    'PH4': 'фосфония',
     'Be2': 'бериллия',
     'Ba2': 'бария',
     'Ca2': 'кальция',
@@ -2197,8 +2274,6 @@ export function buildSystematicName(cation: Cation, anion: Anion): string {
     'In3': 'индия',
     'Tl1': 'таллия(I)',
     'Tl3': 'таллия(III)',
-    'As3': 'мышьяка(III)',
-    'Sb3': 'сурьмы(III)',
     'Bi3': 'висмута(III)',
     'Ti3': 'титана(III)',
     'Ti4': 'титана(IV)',
@@ -2209,7 +2284,6 @@ export function buildSystematicName(cation: Cation, anion: Anion): string {
     'Cr3': 'хрома(III)',
     'Fe2': 'железа(II)',
     'Fe3': 'железа(III)',
-    'Fe6': 'железа(VI)',
     'Mn2': 'марганца(II)',
     'Mn4': 'марганца(IV)',
     'Co2': 'кобальта(II)',
@@ -2250,40 +2324,15 @@ export interface CompoundReference {
 }
 
 export const COMPOUND_REFERENCES: Readonly<Record<string, CompoundReference>> = {
-  'Ga3|N3': {
-    article: 'GaN and Related Materials (Pearton et al., Applied Physics Reviews)',
-    citation: 'Pearton, S. J., et al. (1999). GaN and related materials. J. Appl. Phys. / CRC Handbook, 104th Ed.',
-    url: 'https://doi.org/10.1063/1.1309848',
-  },
-  'Al3|N3': {
-    article: 'AlN Crystal Growth and Properties (Slack et al., J. Phys. Chem. Solids)',
-    citation: 'Slack, G. A. (1973). Nonmetallic crystals with high thermal conductivity. J. Phys. Chem. Solids 34, 321.',
-    url: 'https://doi.org/10.1016/S0022-3697(73)80092-9',
-  },
-  'In3|N3': {
-    article: 'Indium Nitride: Crystal Chemistry (Bhimanapati et al., Chem. Rev.)',
-    citation: 'Bhimanapati, G. R., et al. (2016). Indium nitride crystal chemistry. Chem. Rev. 116(24).',
-    url: 'https://doi.org/10.1021/acs.chemrev.6b00153',
-  },
-  'Ti3|N3': {
-    article: 'Handbook of Refractory Carbides and Nitrides (Pierson, H. O.)',
-    citation: 'Pierson, H. O. (1996). Handbook of Refractory Carbides and Nitrides. William Andrew Publishing.',
-    url: 'https://doi.org/10.1016/B978-0-8155-1392-6.50008-0',
-  },
-  'Ti4|N3': {
-    article: 'Titanium Nitrides Properties and Insoluble Character (Pierson, H. O.)',
-    citation: 'Pierson, H. O. (1996). Handbook of Refractory Carbides and Nitrides. William Andrew Publishing.',
-    url: 'https://doi.org/10.1016/B978-0-8155-1392-6.50008-0',
-  },
   'Ca2|Hminus': {
     article: 'Saline Hydrides Chemistry (Greenwood & Earnshaw, Chemistry of the Elements)',
     citation: 'Greenwood, N. N., & Earnshaw, A. (1997). Chemistry of the Elements, 2nd Ed., Butterworth-Heinemann, pp. 64–67.',
     url: 'https://doi.org/10.1016/B978-0-7506-3365-9.50010-8',
   },
   'H1|P3': {
-    article: 'Phosphine: Aqueous Properties and Hydride Chemistry (Fluck, E.)',
+    article: 'The Chemistry of Phosphine (Fluck, E.)',
     citation: 'Fluck, E. (1973). The chemistry of phosphine. Topics in Current Chemistry 35, 1–64.',
-    url: 'https://doi.org/10.1007/BFb0051280',
+    url: 'https://doi.org/10.1007/BFb0051357',
   },
   'K1|FeO4': {
     article: 'Potassium Ferrate(VI): Environmentally Friendly Oxidant (Sharma, V. K.)',
@@ -2301,9 +2350,9 @@ export const COMPOUND_REFERENCES: Readonly<Record<string, CompoundReference>> = 
     url: 'https://doi.org/10.1007/978-3-662-07525-8',
   },
   'Ca2|C2_carbide': {
-    article: 'Calcium Carbide Hydrolysis Kinetics (Kirk-Othmer Encyclopedia)',
-    citation: 'Kirk-Othmer Encyclopedia of Chemical Technology (2000). Calcium Carbide. John Wiley & Sons.',
-    url: 'https://doi.org/10.1002/0471238961.0301120302151815.a01',
+    article: 'Binary and Ternary Carbides of Alkali and Alkaline-Earth Metals (Ruschewitz)',
+    citation: 'Ruschewitz, U. (2003). Binary and ternary carbides of alkali and alkaline-earth metals. Coordination Chemistry Reviews 244(1–2), 115–136.',
+    url: 'https://doi.org/10.1016/S0010-8545(03)00102-4',
   },
   'Pb2|N3_azide': {
     article: 'Lead Azide Primary Explosives Chemistry (Meyer et al., Explosives)',
@@ -2320,25 +2369,20 @@ export const COMPOUND_REFERENCES: Readonly<Record<string, CompoundReference>> = 
     citation: 'Jones, C. W. (1999). Applications of Hydrogen Peroxide and Derivatives. Royal Society of Chemistry.',
     url: 'https://doi.org/10.1039/9781847550132',
   },
-  'Ga3|P3': {
-    article: 'Gallium Phosphide Crystal Chemistry (CRC Handbook / Greenwood)',
-    citation: 'Greenwood, N. N., & Earnshaw, A. (1997). Chemistry of the Elements, 2nd Ed., Elsevier.',
-    url: 'https://doi.org/10.1016/B978-0-7506-3365-9.50016-9',
-  },
-  'In3|P3': {
-    article: 'Indium Phosphide Semiconductor Chemistry (Vohl et al.)',
-    citation: 'Vohl, P., et al. (1979). Indium phosphide synthesis and chemical stability. J. Cryst. Growth / CRC Handbook.',
-    url: 'https://doi.org/10.1016/0022-0248(79)90001-2',
-  },
   'K1|BrO4': {
-    article: 'Appelman, E. H. (1968): Synthesis and Solubility of Perbromates (J. Am. Chem. Soc.)',
-    citation: 'Appelman, E. H. (1968). Nonexistent compounds: Two case histories (Perbromate, 4.21 g/100g). J. Am. Chem. Soc. 90(7), 1900–1901.',
+    article: 'Synthesis of perbromates (Appelman)',
+    citation: 'Appelman, E. H. (1968). Synthesis of perbromates. Journal of the American Chemical Society 90(7), 1900–1901. This source documents perbromate chemistry; it is not used as a quantitative solubility measurement.',
     url: 'https://doi.org/10.1021/ja01009a040',
   },
-  'K1|IO4': {
-    article: 'Potassium Metaperiodate Solubility Data (IUPAC / J. Am. Chem. Soc.)',
-    citation: 'Hill, A. E. (1928). Solubility of Potassium Periodate (0.42–0.51 g/100mL). J. Am. Chem. Soc. 50(10), 2678.',
-    url: 'https://doi.org/10.1021/ja01397a013',
+  'PH4|Cl1': {
+    article: 'Occurrence, Preparation, and Compounds of Hydrogen (OpenStax Chemistry 2e)',
+    citation: 'OpenStax. Chemistry 2e, §18.5: phosphine combines with gaseous hydrogen halides to form PH4Cl and PH4I; these compounds decompose in water.',
+    url: 'https://openstax.org/books/chemistry/pages/18-5-occurrence-preparation-and-compounds-of-hydrogen',
+  },
+  'PH4|I1': {
+    article: 'Occurrence, Preparation, and Compounds of Hydrogen (OpenStax Chemistry 2e)',
+    citation: 'OpenStax. Chemistry 2e, §18.5: phosphine combines with gaseous hydrogen halides to form PH4Cl and PH4I; these compounds decompose in water.',
+    url: 'https://openstax.org/books/chemistry/pages/18-5-occurrence-preparation-and-compounds-of-hydrogen',
   },
   'Na1|P2O6': {
     article: 'Hypophosphates: Tetrasodium Hypophosphate Solubility (Inorg. Synth.)',
@@ -2354,15 +2398,37 @@ export function resolveCompoundReference(
   anion: Anion,
   status: SolubilityStatus,
 ): CompoundReference {
+  const measurement = COMPOUND_SOLUBILITY_G_PER_100G[key];
+  if (measurement) {
+    return {
+      article: measurement.source.title,
+      citation: `${measurement.source.publisher}. ${measurement.source.edition}. ${measurement.source.pageOrTable}. Medium: ${measurement.medium}; ${measurement.phaseDescription}; ${measurement.source.citation}`,
+      url: measurement.source.url,
+    };
+  }
   const specific = COMPOUND_REFERENCES[key];
   if (specific) {
     return specific;
   }
-  if (cation.id === 'Fe6' || anion.id === 'FeO4') {
+  if (key === 'Cu1|NO3') {
     return {
-      article: 'Ferrates(VI): Synthesis, Stability & Aqueous Behavior (Sharma, V. K.)',
-      citation: 'Sharma, V. K. (2002). Potassium ferrate(VI): an environmentally friendly oxidant. Adv. Environ. Res. 6(2), 143–156.',
-      url: 'https://doi.org/10.1016/S1093-0191(01)00119-8',
+      article: 'Comparative Cyclotrimerisation of Enantiopure vic-Bromo(trimethylstannyl)bicycloalkenes Derived from (+)-Camphor, (+)-Fenchocamphorone and (−)-Epicamphor: Effect of the Bridgehead Methyl Group on the syn/anti Product Ratios',
+      citation: 'Fabris, F., Zambrini, L., Rosso, E., & De Lucchi, O. (2004). Comparative Cyclotrimerisation of Enantiopure vic-Bromo(trimethylstannyl)bicycloalkenes Derived from (+)-Camphor, (+)-Fenchocamphorone and (−)-Epicamphor: Effect of the Bridgehead Methyl Group on the syn/anti Product Ratios. European Journal of Organic Chemistry, 2004, 3313–3322. DOI: 10.1002/ejoc.200400120. p. 3316 states that copper(I) nitrate becomes unstable without strong ligands such as phosphanes or arsanes.',
+      url: 'https://onlinelibrary.wiley.com/doi/pdfdirect/10.1002/ejoc.200400120',
+    };
+  }
+  if (anion.id === 'FeO4') {
+    return {
+      article: 'Progress in the development and use of ferrate(VI) salt as an oxidant and coagulant for water and wastewater treatment',
+      citation: 'Jiang, J.-Q., & Lloyd, B. (2002). Progress in the development and use of ferrate(VI) salt as an oxidant and coagulant for water and wastewater treatment. Water Research 36(6), 1397–1408.',
+      url: 'https://doi.org/10.1016/S0043-1354(01)00358-X',
+    };
+  }
+  if (anion.id === 'C4_methanide') {
+    return {
+      article: 'Aluminum carbide hydrolysis in diamond/aluminum composites',
+      citation: 'Lu, Y. et al. (2018). Aluminum carbide hydrolysis induced degradation of thermal conductivity and tensile strength in diamond/aluminum composite. Journal of Composite Materials. DOI: 10.1177/0021998317752504. Reports hydrolysis of Al4C3 in water with methane and aluminum hydroxide formation.',
+      url: 'https://doi.org/10.1177/0021998317752504',
     };
   }
   if (anion.id === 'N3') {
@@ -2424,6 +2490,27 @@ export function resolveCompoundReference(
       url: 'https://doi.org/10.1007/978-1-4899-5007-9',
     };
   }
+  if (anion.id === 'IO2') {
+    return {
+      article: 'Aqueous iodine speciation: iodite and iodous acid (Pepper et al., 2024; Luther, 2023)',
+      citation: 'Pepper, S. E., et al. (2024). Iodine behaviour in spent nuclear fuel dissolution. Progress in Nuclear Energy, 169, 105062, Table 1 (aqueous IO₂⁻ iodite and HIO₂/HOIO). Luther, G. W. III (2023). Review on the physical chemistry of iodine transformations in the oceans. Frontiers in Marine Science, 10, 1085618 (HOIO pKa = 4.49 and HOIO/IO₂⁻ acid-base speciation).',
+      url: 'https://doi.org/10.1016/j.pnucene.2024.105062',
+    };
+  }
+  if (anion.id === 'HC2O4') {
+    return {
+      article: 'Hydrogen oxalate identity and oxalic-acid aqueous dissociation (PubChem / HSDB)',
+      citation: 'PubChem Compound Summary CID 3716971 identifies hydrogen oxalate C₂HO₄⁻ as the monoanion and intermediate conjugate-base form of oxalic acid. PubChem CID 971 reports oxalic-acid pKa1 = 1.46 and pKa2 = 4.40, citing Patty’s Industrial Hygiene and Toxicology, 3rd ed., Vol. 2A–2C (1981–1982), p. 4936 / HSDB.',
+      url: 'https://pubchem.ncbi.nlm.nih.gov/compound/3716971',
+    };
+  }
+  if (anion.id === 'NCO') {
+    return {
+      article: 'Cyanate (isocyanate) ion identity and conjugate acids (PubChem)',
+      citation: 'PubChem Compound Summary CID 105034 identifies CNO⁻ as cyanate/isocyanate and a conjugate base of cyanic acid and isocyanic acid; ChEBI:29195.',
+      url: 'https://pubchem.ncbi.nlm.nih.gov/compound/CYANATE',
+    };
+  }
   if (
     anion.id === 'IO3' ||
     anion.id === 'IO4' ||
@@ -2450,10 +2537,14 @@ export function resolveCompoundReference(
     };
   }
   if (baseSource.includes('ФИПИ')) {
-    const statusLabel = status === 'R' ? 'гидролиз / разложение' : status === 'U' ? 'неизученные / неустойчивые пары' : 'растворимость (Н/М/Р)';
+    const statusLabel = status === 'R'
+      ? 'прочерк: не выделяется из водного раствора / не существует'
+      : status === 'U'
+        ? 'неизученные / неустойчивые пары'
+        : 'растворимость (Н/М/Р)';
     return {
-      article: `Таблица растворимости ФИПИ ЕГЭ (${statusLabel}) и Справочник Лидина Р.А.`,
-      citation: 'ФИПИ. Кодификатор КИМ ЕГЭ по химии; Лидин Р. А. Константы неорганических веществ.',
+      article: `Демонстрационный вариант ЕГЭ по химии 2027 — таблица растворимости (${statusLabel})`,
+      citation: 'ФИПИ. Химия. Демонстрационный вариант ЕГЭ 2027. Таблица растворимости, с. 3.',
       url: 'https://fipi.ru/ege/demoversii-specifikacii-kodifikatory',
     };
   }
@@ -2473,12 +2564,13 @@ export function resolveCompoundReference(
 
 /**
  * Deterministic solubility resolution with strict precedence:
- * 1. Explicit pair exceptions (hydrolysis, water, unstable hydroxides)
- * 2. Official FIPI 2027 20x25 matrix
+ * 1. Official FIPI 2027 20x25 matrix
+ * 2. Explicit pair exceptions outside the official grid
  * 3. Verified supplementary reference entries
  * 4. Standard NO3- solubility rule for valid custom cations
  * 5. Unknown ('U') — never fabricated by charge heuristics
- * Standard P/M/N entries adapt dynamically to global thresholds via per-compound normalized (0..1) solubility.
+ * Quantitative measurements produce a 0..1 display coordinate only. UI thresholds
+ * must not rewrite the qualitative P/M/N chemistry status.
  */
 export function resolveSolubility(
   cation: Cation | null | undefined,
@@ -2509,7 +2601,35 @@ export function resolveSolubility(
     };
   }
 
-  const safeThresholds = normalizeThresholds(thresholds);
+  const applicabilityError = getIonPairApplicabilityError(cation, anion);
+  if (applicabilityError) {
+    const meta = STATUS_META.U;
+    return {
+      status: 'U',
+      mark: meta.mark,
+      label: meta.label,
+      description: cation.id === 'Cu1'
+        ? `${applicabilityError}. Для этой пары также нет подтверждённых попарных данных о фазе и растворимости.`
+        : applicabilityError,
+      source: 'Ограничение области применимости вида',
+      normalizedSolubility: null,
+      concreteSolubility: null,
+      precipitateColor: null,
+      precipitateNote: null,
+      productFormula: null,
+      decompositionConditions: null,
+      trivialName: null,
+      trivialNameIsCustom: false,
+      systematicName: '—',
+      referenceArticle: '—',
+      referenceUrl: null,
+      referenceCitation: '—',
+    };
+  }
+
+  // Keep the public threshold argument compatible. Threshold sliders may style a
+  // visualization, but they must never rewrite the qualitative chemistry status.
+  void normalizeThresholds(thresholds);
   const key = `${cation.id}|${anion.id}`;
   const precip = PRECIPITATES[key] ?? null;
   const customStatus: EditableStatus | null = isEditableStatus(override?.status) ? override.status : null;
@@ -2530,20 +2650,14 @@ export function resolveSolubility(
     defaultProduct: string | null = effectiveProduct,
   ): SolubilityResolution => {
     const effectiveBaseStatus = customStatus ?? baseStatus;
-    const quant = computeQuantitativeSolubility(key, cation, anion, effectiveBaseStatus);
+    const quant = computeQuantitativeSolubility(key, effectiveBaseStatus);
     const resolved = customStatus
       ? {
           status: customStatus,
           description: STATUS_META[customStatus].description,
           source: 'Задано вручную в редакторе ячейки',
         }
-      : applyThresholdToStatus(
-          baseStatus,
-          baseDescription,
-          baseSource,
-          safeThresholds,
-          quant.normalizedSolubility,
-        );
+      : { status: baseStatus, description: baseDescription, source: baseSource };
     const meta = STATUS_META[resolved.status];
     const systematicName = buildSystematicName(cation, anion);
     const ref = resolveCompoundReference(key, resolved.source, cation, anion, resolved.status);
@@ -2569,14 +2683,14 @@ export function resolveSolubility(
     };
   };
 
-  const exception = SOLUBILITY_EXCEPTIONS[key];
-  if (exception) {
-    return buildResult(exception.status, exception.reason, 'Исключение справочника');
-  }
-
   const fipiStatus = FIPI_MATRIX[key];
   if (fipiStatus) {
     return buildResult(fipiStatus, STATUS_META[fipiStatus].description, 'Официальная таблица ФИПИ');
+  }
+
+  const exception = SOLUBILITY_EXCEPTIONS[key];
+  if (exception) {
+    return buildResult(exception.status, exception.reason, 'Исключение справочника', null, exception.productFormula ?? effectiveProduct);
   }
 
   const supplementaryStatus = SUPPLEMENTARY_SOLUBILITY[key];
@@ -2588,21 +2702,40 @@ export function resolveSolubility(
     );
   }
 
-  if (cation.isCustom && anion.id === 'NO3' && cation.charge > 0) {
+  // Cu(I) pair statuses outside the exact FIPI/exception/supplementary records
+  // were previously inherited from broad family heuristics. Those rules are
+  // not pair-specific evidence; keep every unrecorded Cu(I) pair unknown.
+  if (cation.id === 'Cu1') {
     return buildResult(
-      'P',
-      STATUS_META.P.description,
-      'Общее правило нитратов (пользовательский катион)',
+      'U',
+      `Для пары ${cation.name} / ${anion.formula} нет подтверждённых данных именно для этой пары; общие химические эвристики не подтверждают её фазу и растворимость.`,
+      'Нет попарного подтверждения',
       null,
       customProduct,
     );
   }
 
-  if (cation.id === 'Fe6') {
+  // Iodite is identified as an aqueous iodine species, but this catalogue has
+  // no source-backed solubility/phase data for iodite salts. Do not let broad
+  // cation heuristics turn that species-level evidence into P/M/N/R pair claims.
+  if (anion.id === 'IO2' || anion.id === 'HC2O4' || anion.id === 'NCO') {
+    const reason = cation.id === 'H1'
+      ? `${anion.name}: кислота и её сопряжённая водная форма известны; их соотношение зависит от pH и концентрации, но эта запись не задаёт количественное распределение всех протонированных форм и не подтверждает класс растворимости пары.`
+      : `${anion.name} — идентифицированная водная форма, однако фазовые и растворимые свойства пары ${cation.name} / ${anion.formula} в этой модели не подтверждены.`;
+    return buildResult('U', reason, 'Вид идентифицирован; растворимость пары не подтверждена', null, customProduct);
+  }
+
+  // Formal solid-state ion units do not imply an aqueous solubility class.
+  // Only an explicit exception or exact supplementary pair above may classify them.
+  if (anion.speciesKind === 'solid-state-ion') {
+    return buildResult('U', STATUS_META.U.description, 'Не подтверждено для водной фазы', null, customProduct);
+  }
+
+  if (cation.isCustom && anion.id === 'NO3' && cation.charge > 0) {
     return buildResult(
-      'R',
-      'В водной среде несвязанный катион Fe⁶⁺ мгновенно разлагается (железо(+6) существует лишь в виде феррат-аниона FeO₄²⁻)',
-      'Дополнительный химический справочник',
+      'P',
+      STATUS_META.P.description,
+      'Общее правило нитратов (пользовательский катион)',
       null,
       customProduct,
     );
@@ -2656,7 +2789,7 @@ function resolveSupplementaryChemistry(
     return { status: 'R', reason: 'Соли Pb(IV) полностью гидролизуются водой до диоксида свинца PbO₂' };
   }
   if (c === 'Au1') {
-    if (a === 'I1' || a === 'S2' || a === 'CN1' || a === 'O2' || a === 'SCN1' || a === 'Se2' || a === 'Te2' || a === 'C2_carbide') {
+    if (a === 'I1' || a === 'S2' || a === 'CN1' || a === 'O2' || a === 'SCN1' || a === 'Se2' || a === 'Te2') {
       return { status: 'N' };
     }
     return { status: 'R', reason: 'В водном растворе незакомплексованный ион Au⁺ диспропорционирует (3Au⁺ → 2Au↓ + Au³⁺)' };
@@ -2675,7 +2808,7 @@ function resolveSupplementaryChemistry(
     return { status: 'R', reason: 'Ион Ce⁴⁺ в водной среде гидролизуется либо окисляет анион' };
   }
   if (c === 'Ti4') {
-    if (a === 'O2' || a === 'OH1' || a === 'N3' || a === 'C2_carbide' || a === 'P3' || a === 'PO4' || a === 'P2O7') {
+    if (a === 'O2' || a === 'OH1' || a === 'N3' || a === 'PO4' || a === 'P2O7') {
       return { status: 'N' };
     }
     if (a === 'F1') return { status: 'P' };
@@ -2688,19 +2821,6 @@ function resolveSupplementaryChemistry(
     }
     if (a === 'SiO3') return null;
     return { status: 'R', reason: 'Соединения Sn(IV) в воде подвергаются полному гидролизу с выделением SnO₂·nH₂O' };
-  }
-  if (c === 'As3') {
-    if (a === 'OH1' || a === 'O2') return { status: 'P' };
-    if (a === 'I1') return { status: 'M' };
-    if (a === 'S2' || a === 'Se2' || a === 'Te2') return { status: 'N' };
-    if (a === 'SiO3') return null;
-    return { status: 'R', reason: 'Соединения мышьяка(III) с сильными и слабыми анионами гидролизуются до H₃AsO₃ / As₂O₃' };
-  }
-  if (c === 'Sb3') {
-    if (a === 'F1') return { status: 'P' };
-    if (a === 'OH1' || a === 'O2' || a === 'S2' || a === 'Se2' || a === 'Te2' || a === 'PO4') return { status: 'N' };
-    if (a === 'SiO3') return null;
-    return { status: 'R', reason: 'Соли сурьмы(III) в воде гидролизуются с образованием малорастворимых оксосолей SbO⁺' };
   }
   if (c === 'Bi3') {
     if (a === 'OH1' || a === 'O2' || a === 'F1' || a === 'I1' || a === 'S2' || a === 'Se2' || a === 'Te2' || a === 'PO4' || a === 'IO3' || a === 'C2O4') {
@@ -2716,7 +2836,7 @@ function resolveSupplementaryChemistry(
     return { status: 'R', reason: 'Ион Tl³⁺ склонен к гидролизу и восстановлению до Tl(I)' };
   }
   if (c === 'Zr4') {
-    if (a === 'O2' || a === 'OH1' || a === 'P3' || a === 'N3' || a === 'C2_carbide' || a === 'PO4' || a === 'P2O7' || a === 'P2O6' || a === 'IO3') {
+    if (a === 'O2' || a === 'OH1' || a === 'N3' || a === 'PO4' || a === 'P2O7' || a === 'P2O6' || a === 'IO3') {
       return { status: 'N' };
     }
     if (a === 'F1' || a === 'NO3' || a === 'SO4' || a === 'ClO4') return { status: 'P' };
@@ -2731,26 +2851,6 @@ function resolveSupplementaryChemistry(
       if (c === 'Ca2' || c === 'Sr2') return { status: 'M' };
       if (c === 'Hg1' || c === 'Cu1') return { status: 'R' };
       return { status: 'N' };
-    }
-
-    case 'O2': {
-      if (ALKALI_ONLY_CATIONS.has(c) || HEAVY_ALKALINE_EARTH.has(c) || c === 'Tl1') {
-        return { status: 'R', reason: 'Основный оксид активно реагирует с водой с образованием щёлочи' };
-      }
-      if (c === 'NH4' || c === 'N2H5') {
-        return { status: 'R', reason: 'Не существует в безводном виде; в воде соответствует раствору основания' };
-      }
-      return { status: 'N' };
-    }
-
-    case 'O2_peroxide': {
-      if (c === 'H1') return { status: 'P' };
-      if (ALKALI_ONLY_CATIONS.has(c) || c === 'NH4' || c === 'N2H5') {
-        return { status: 'R', reason: 'Ионные пероксиды щелочных металлов бурно гидролизуются водой с образованием H₂O₂ и O₂' };
-      }
-      if (HEAVY_ALKALINE_EARTH.has(c)) return { status: 'M' };
-      if (c === 'Mg2' || c === 'Zn2' || c === 'Cd2') return { status: 'N' };
-      return { status: 'R', reason: 'Неустойчив или разлагается в водной среде с выделением кислорода' };
     }
 
     case 'F1': {
@@ -2984,15 +3084,6 @@ function resolveSupplementaryChemistry(
       return null;
     }
 
-    case 'N3': {
-      if (c === 'H1') return { status: 'P' };
-      if (ALKALI_ONLY_CATIONS.has(c) || ALKALINE_EARTH_CATIONS.has(c) || c === 'Al3' || c === 'Zn2' || c === 'Cu1' || c === 'Cu2' || c === 'Ag1' || c === 'La3' || c === 'Ce3') {
-        return { status: 'R', reason: 'Нитрид гидролизуется водой с выделением аммиака NH₃↑' };
-      }
-      if (c === 'NH4' || c === 'N2H5') return { status: 'R' };
-      return { status: 'N' };
-    }
-
     case 'N3_azide': {
       if (ALKALI_OR_AMMONIUM_CATIONS.has(c) || ALKALINE_EARTH_CATIONS.has(c) || c === 'Zn2' || c === 'Cd2' || c === 'Co2' || c === 'Ni2' || c === 'Mn2' || c === 'Tl1') {
         return { status: 'P' };
@@ -3000,25 +3091,6 @@ function resolveSupplementaryChemistry(
       if (c === 'Hg2' || c === 'Cu1') return { status: 'M' };
       if (c === 'Ag1' || c === 'Pb2' || c === 'Hg1' || c === 'Cu2') return { status: 'N' };
       return { status: 'R' };
-    }
-
-    case 'Hminus': {
-      return { status: 'R', reason: 'Гидрид бурно реагирует с водой с выделением водорода H₂↑' };
-    }
-
-    case 'C2_carbide': {
-      if (c === 'H1') return { status: 'P' };
-      if (c === 'Ag1' || c === 'Cu1' || c === 'Hg2') return { status: 'N' };
-      if (c === 'Cr3' || c === 'Fe2' || c === 'Fe3' || c === 'V3' || c === 'Mn2' || c === 'Ti3') return { status: 'N' };
-      return { status: 'R', reason: 'Карбид гидролизуется водой с выделением ацетилена или метана' };
-    }
-
-    case 'P3': {
-      if (c === 'H1') return { status: 'M' };
-      if (ALKALI_ONLY_CATIONS.has(c) || ALKALINE_EARTH_CATIONS.has(c) || c === 'Al3' || c === 'Zn2' || c === 'Cd2' || c === 'La3' || c === 'Ce3') {
-        return { status: 'R', reason: 'Фосфид гидролизуется водой с выделением фосфина PH₃↑' };
-      }
-      return { status: 'N' };
     }
 
     case 'H2PO2': {
@@ -3138,13 +3210,6 @@ function resolveSupplementaryChemistry(
       return null;
     }
 
-    case 'BO3': {
-      if (c === 'H1' || c === 'Na1' || c === 'K1' || c === 'Rb1' || c === 'Cs1' || c === 'NH4') return { status: 'P' };
-      if (c === 'Li1' || c === 'Tl1') return { status: 'M' };
-      if (c === 'Al3' || c === 'Cr3' || c === 'Fe3') return { status: 'R' };
-      return { status: 'N' };
-    }
-
     case 'AlO2':
     case 'ZnO2': {
       if (c === 'Na1' || c === 'K1' || c === 'Rb1' || c === 'Cs1') return { status: 'P' };
@@ -3178,7 +3243,10 @@ function resolveSupplementaryChemistry(
       if (ALKALI_ONLY_CATIONS.has(c)) return { status: 'P' };
       if (c === 'Ca2' || c === 'Mg2') return { status: 'M' };
       if (c === 'Ba2' || c === 'Sr2' || c === 'Ag1' || c === 'Pb2') return { status: 'N' };
-      return { status: 'R', reason: 'Феррат(VI)-ион восстанавливается в кислой или восстановительной среде' };
+      if (STRONG_REDUCING_CATIONS.has(c)) {
+        return { status: 'R', reason: 'Феррат(VI)-ион восстанавливается этим катионом; поведение зависит от pH и состава раствора' };
+      }
+      return null;
     }
 
     case 'Se2':
@@ -3204,8 +3272,21 @@ export function contrastInkForHex(hex: string | null): string {
   const b = parseInt(hex.slice(5, 7), 16) / 255;
   const toLinear = (v: number): number =>
     v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
-  const luminance = 0.2126 * toLinear(r) + 0.7152 * toLinear(g) + 0.0722 * toLinear(b);
-  return luminance > 0.42 ? '#18181B' : '#FFFFFF';
+  const relativeLuminance = (red: number, green: number, blue: number): number =>
+    0.2126 * toLinear(red) + 0.7152 * toLinear(green) + 0.0722 * toLinear(blue);
+  const luminance = relativeLuminance(r, g, b);
+  const darkInkLuminance = relativeLuminance(24 / 255, 24 / 255, 27 / 255);
+  const contrastRatio = (first: number, second: number): number =>
+    (Math.max(first, second) + 0.05) / (Math.min(first, second) + 0.05);
+  const darkInkContrast = contrastRatio(luminance, darkInkLuminance);
+  const whiteInkContrast = contrastRatio(luminance, 1);
+  if (Math.max(darkInkContrast, whiteInkContrast) >= 4.5) {
+    return darkInkContrast >= whiteInkContrast ? '#18181B' : '#FFFFFF';
+  }
+
+  // Near-black is deliberately softened for the matrix, but some mid-gray
+  // backgrounds need pure black to reach the 4.5:1 normal-text threshold.
+  return contrastRatio(luminance, 0) >= whiteInkContrast ? '#000000' : '#FFFFFF';
 }
 
 export function createDefaultConfig(): PersistedConfig {
@@ -3256,6 +3337,9 @@ export function sanitizePersistedConfig(raw: unknown): PersistedConfig {
     return defaults;
   }
   const record = raw as Record<string, unknown>;
+  // Keep legacy formal-state IDs in persisted configs for round-trip compatibility.
+  // They are not selectable cations and getCationById intentionally does not resolve them.
+  const legacyFormalStateIds = new Set(FORMAL_OXIDATION_STATES.map((state) => state.id));
 
   const customCations: Cation[] = [];
   const customCationIds = new Set<string>();
@@ -3475,7 +3559,7 @@ export function sanitizePersistedConfig(raw: unknown): PersistedConfig {
   return {
     metals: dedupeValid(
       record['metals'] ?? record['cations'],
-      (id) => CATION_MAP.has(id) || customCationIds.has(id),
+      (id) => CATION_MAP.has(id) || customCationIds.has(id) || legacyFormalStateIds.has(id),
       defaults.metals,
       MAX_SELECTED_IONS,
     ),

@@ -66,7 +66,7 @@ body {
   --header-bg: #eee9dd;
   --header-hover: #e2dbc9;
   --ink: #24231f;
-  --muted: #817d72;
+  --muted: #6f6a60;
   --line: #d9d4c8;
   --line-strong: #38352e;
   --panel: #f6f3ec;
@@ -129,7 +129,7 @@ body {
   --header-bg: #eee2ce;
   --header-hover: #e1d2ba;
   --ink: #392d20;
-  --muted: #81705d;
+  --muted: #76644f;
   --line: #d5c5ad;
   --line-strong: #58432e;
   --panel: #f5eddf;
@@ -144,7 +144,7 @@ body {
   --header-bg: #dededd;
   --header-hover: #cfcfce;
   --ink: #202020;
-  --muted: #777777;
+  --muted: #6d6d6d;
   --line: #c6c6c5;
   --line-strong: #303030;
   --panel: #efefee;
@@ -456,17 +456,10 @@ body {
   cursor: not-allowed;
 }
 
-.action-btn:focus-visible,
-.icon-text-btn:focus-visible,
-.ion-catalog-btn:focus-visible,
-.mini-icon-btn:focus-visible,
-.cell-trigger:focus-visible,
-.text-field:focus-visible,
-.select-field:focus-visible,
-.theme-chip:focus-visible,
-.metal-toggle-chip:focus-visible {
-  outline: 2px solid #0f766e;
-  outline-offset: 2px;
+:where(button, input, select, textarea, a[href], [tabindex]:not([tabindex='-1'])):focus-visible {
+  outline: 2px solid #ffffff;
+  outline-offset: 1px;
+  box-shadow: 0 0 0 4px #18181b;
 }
 
 /* Main Workspace Grid */
@@ -479,6 +472,37 @@ body {
 
 .workspace-grid.sidebar-collapsed {
   grid-template-columns: minmax(0, 1fr);
+}
+
+.reference-area {
+  margin: 0 24px 24px;
+}
+
+.reference-area-summary {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.reference-area-summary span {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.reference-area[open] .reference-area-summary {
+  border-radius: 8px 8px 0 0;
+}
+
+.reference-area-content {
+  display: grid;
+  gap: 0;
 }
 
 /* Constructor Rail */
@@ -811,6 +835,50 @@ body {
   flex-shrink: 0;
 }
 
+.cation-reference-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-block: 14px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+}
+
+.inspector-context {
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--muted);
+}
+
+.cation-reference-card {
+  min-width: 0;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--paper);
+}
+
+.cation-reference-card-info {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.cation-reference-card-info > strong {
+  font-size: 13px;
+}
+
+.cation-reference-card-info a {
+  overflow-wrap: anywhere;
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
 .mini-icon-btn {
   width: 26px;
   height: 26px;
@@ -1022,12 +1090,6 @@ body {
   border-color: var(--line-strong);
   border-style: solid;
   background: var(--paper);
-}
-
-.threshold-value-btn:focus-visible,
-.threshold-manual-input:focus-visible {
-  outline: 2px solid #0f766e;
-  outline-offset: 1px;
 }
 
 .threshold-manual-input {
@@ -2193,6 +2255,10 @@ mat-icon.empty-icon {
 
   .workspace-grid {
     grid-template-columns: 1fr;
+  }
+
+  .reference-area {
+    margin: 0 12px 18px;
   }
 
   .constructor-rail {

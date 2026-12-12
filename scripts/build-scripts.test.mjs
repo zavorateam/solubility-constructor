@@ -3,6 +3,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
 import { buildSingleHtml } from './build-single-html.mjs';
 import {
   buildElectronBuilderArgs,
@@ -10,6 +13,17 @@ import {
   detectPackageManager,
   resolveCompileTargets,
 } from './electron-cli.mjs';
+
+const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const require = createRequire(import.meta.url);
+
+function runDeploy(args) {
+  return spawnSync('bash', ['deploy.sh', ...args], {
+    cwd: projectRoot,
+    encoding: 'utf8',
+    timeout: 10_000,
+  });
+}
 
 test('detectPackageManager supports both npm and pnpm flags and lockfiles', () => {
   assert.equal(detectPackageManager(['--pm=pnpm'], {}), 'pnpm');
@@ -38,6 +52,59 @@ test('electron-cli resolves all five required compile architectures', () => {
 
   const armRuns = buildElectronBuilderArgs('arm_64');
   assert.equal(armRuns.length, 2);
+});
+
+test('--install --no-compile fails before build and never reports completion', () => {
+  const result = runDeploy(['--install', '--no-compile']);
+  assert.notEqual(result.status, 0, result.stdout + result.stderr);
+  assert.match(result.stderr, /--install требует сборку/);
+  assert.doesNotMatch(result.stdout, /Сборка Angular|Готово/);
+});
+
+test('--install rejects targets that do not match the Linux host before build', () => {
+  const hostTarget = process.platform === 'linux'
+    ? (['x64', 'arm64'].includes(process.arch) ? (process.arch === 'x64' ? 'linux_64' : 'arm_64') : '')
+    : '';
+  if (!hostTarget) return;
+
+  const rejectedTargets = ['linux_multilib', 'win_32', 'win_64', 'mac', 'arm_64', 'linux_64']
+    .filter((target) => target !== hostTarget);
+  for (const target of rejectedTargets) {
+    const result = runDeploy(['--install', `--target=${target}`]);
+    assert.notEqual(result.status, 0, `${target}: ${result.stdout}${result.stderr}`);
+    assert.match(result.stderr, /--install .*поддерживает только/);
+    assert.doesNotMatch(result.stdout, /Сборка Angular|Готово/);
+  }
+});
+
+test('--install runtime dependency check does not gate unpacked install on FUSE', () => {
+  const source = fs.readFileSync(path.join(projectRoot, 'deploy.sh'), 'utf8');
+  assert.match(source, /if \[\[ "\$\(os_name\)" == "Linux" && "\$for_install" != "1" \]\]; then/);
+  assert.match(source, /check_runtime_deps "\$EFFECTIVE_TARGET" 1/);
+  assert.match(source, /ldd "\$bin"/);
+});
+
+test('deploy Electron smoke preserves Chromium sandbox and keeps GPU disabled', () => {
+  const source = fs.readFileSync(path.join(projectRoot, 'deploy.sh'), 'utf8');
+  const helper = source.match(/verify_electron\(\) \{([\s\S]*?)\n\}/)?.[1];
+  assert.ok(helper, 'verify_electron helper must exist');
+  assert.match(helper, /appendSwitch\('disable-gpu'\)/);
+  assert.doesNotMatch(helper, /no-sandbox/);
+  assert.match(helper, /webPreferences:\s*\{\s*sandbox:\s*true/);
+});
+
+test('Linux desktop name, StartupWMClass, and Electron builder sync setting stay aligned', () => {
+  const packageJson = JSON.parse(fs.readFileSync(path.join(projectRoot, 'package.json'), 'utf8'));
+  const builderConfig = require(path.join(projectRoot, 'electron-builder.config.cjs'));
+  const desktopTemplate = fs.readFileSync(
+    path.join(projectRoot, 'packaging/solubility-constructor.desktop'),
+    'utf8',
+  );
+  const startupWmClass = desktopTemplate.match(/^StartupWMClass=(.+)$/m)?.[1];
+
+  assert.equal(builderConfig.linux.syncDesktopName, true);
+  assert.ok(packageJson.desktopName, 'package.json desktopName must be configured');
+  assert.equal(startupWmClass, packageJson.desktopName);
 });
 
 test('buildSingleHtml bundles CSS, JS, fonts, and favicon into a zero-external-dependency HTML file', () => {
