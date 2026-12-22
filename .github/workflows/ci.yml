@@ -52,9 +52,9 @@ jobs:
       - name: Unit tests
         run: npm run test -- --watch=false
 
-  # Stage 1 — build tooling tests (node:test).
+  # Stage 1 — build, installer and Electron security tests (node:test).
   script-tests:
-    name: Build-script tests
+    name: Build and platform script tests
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -67,7 +67,7 @@ jobs:
       - name: Install dependencies
         run: npm ci
       - name: Test build scripts
-        run: node --test scripts/build-scripts.test.mjs
+        run: node --test scripts/*.test.mjs
 
   # Stage 2 — production web build, gated by all Stage 1 jobs.
   build:

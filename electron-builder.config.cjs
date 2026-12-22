@@ -21,6 +21,7 @@ module.exports = {
   },
   linux: {
     category: 'Education',
+    syncDesktopName: true,
     target: ['AppImage', 'tar.gz'],
     artifactName: 'SolubilityConstructor-${os}-${arch}.${ext}',
   },

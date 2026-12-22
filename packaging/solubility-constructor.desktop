@@ -11,4 +11,4 @@ Icon=solubility-constructor
 Terminal=false
 Categories=Education;Chemistry;
 Keywords=chemistry;solubility;таблица;растворимость;химия;
-StartupWMClass=SolubilityConstructor
+StartupWMClass=solubility-constructor

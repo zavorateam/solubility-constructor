@@ -75,9 +75,12 @@ fuse_pkg_hint() {
 
 check_runtime_deps() {
   local target="$1"
+  local for_install="${2:-0}"
   step "Проверка системных зависимостей ($(os_name) $(arch_name), $(distro_id))"
 
-  if [[ "$(os_name)" == "Linux" ]]; then
+  # FUSE is needed to mount/run an AppImage. --install copies linux-unpacked
+  # and never executes the AppImage, so FUSE must not gate this path.
+  if [[ "$(os_name)" == "Linux" && "$for_install" != "1" ]]; then
     if ldconfig -p 2>/dev/null | grep -q 'libfuse\.so\.2'; then
       ok "libfuse.so.2 (FUSE 2) найден — AppImage будет запускаться"
     else
@@ -114,7 +117,7 @@ build_app() {
 
 run_tests() {
   step "Тесты"
-  node --test scripts/build-scripts.test.mjs
+  node --test scripts/*.test.mjs
   $PM run test -- --watch=false
   ok "все тесты пройдены"
 }
@@ -143,7 +146,7 @@ verify_electron() {
   local h; h="$(mktemp "${TMPDIR:-/tmp}/electron-verify.XXXXXX.cjs")"
   cat > "$h" <<'JS'
 const { app, BrowserWindow } = require('electron');
-app.commandLine.appendSwitch('no-sandbox'); app.commandLine.appendSwitch('disable-gpu');
+app.commandLine.appendSwitch('disable-gpu');
 const html = process.argv[process.argv.length - 1]; let done = false;
 const finish = (c, p) => { if (done) return; done = true; console.log('VERIFY ' + JSON.stringify(p)); setTimeout(() => app.exit(c), 50); };
 const timer = setTimeout(() => finish(2, { ok: false, error: 'timeout' }), 25000);
@@ -172,20 +175,11 @@ install_local() {
       local src="dist/desktop/$t/linux-unpacked"
       [[ -d "$src" ]] || die "нет $src (соберите цель)"
       local data="${XDG_DATA_HOME:-$HOME/.local/share}"
-      local appdir="$data/solubility-constructor"
-      local bin_dir="$HOME/.local/bin" apps_dir="$data/applications"
-      local icon_dir="$data/icons/hicolor/512x512/apps"
-      rm -rf "$appdir"; mkdir -p "$appdir"; cp -a "$src/." "$appdir/"
-      mkdir -p "$bin_dir"; ln -sf "$appdir/ai-studio-angular-app" "$bin_dir/solubility-constructor"
-      mkdir -p "$apps_dir" "$icon_dir"
-      if [[ -f packaging/solubility-constructor.png ]]; then
-        cp packaging/solubility-constructor.png "$icon_dir/solubility-constructor.png"
-      fi
-      sed "s|@EXEC@|$bin_dir/solubility-constructor|g" packaging/solubility-constructor.desktop > "$apps_dir/solubility-constructor.desktop"
-      chmod +x "$bin_dir/solubility-constructor" 2>/dev/null || true
+      local apps_dir="$data/applications"
+      node "$ROOT/scripts/install-local-safe.mjs" "$src"
       command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$apps_dir" >/dev/null 2>&1 || true
       command -v gtk-update-icon-cache >/dev/null 2>&1 && gtk-update-icon-cache -f -t "$data/icons/hicolor" >/dev/null 2>&1 || true
-      ok "бинарник: $bin_dir/solubility-constructor"
+      ok "бинарник: $HOME/.local/bin/solubility-constructor"
       ok "desktop-файл: $apps_dir/solubility-constructor.desktop"
       ;;
     win_64|win_32)
@@ -195,12 +189,25 @@ install_local() {
   esac
 }
 
+validate_install_target() {
+  local target="$1" os arch expected
+  os="$(os_name)"; arch="$(arch_name)"
+  [[ "$os" == "Linux" ]] || die "--install поддерживается только на Linux (текущая ОС: $os)"
+  case "$arch" in
+    x86_64|amd64) expected="linux_64" ;;
+    aarch64|arm64) expected="arm_64" ;;
+    *) die "--install не поддерживается для архитектуры Linux: $arch" ;;
+  esac
+  [[ "$target" == "$expected" ]] || die "--install для $os/$arch поддерживает только --target=$expected (получено: $target)"
+}
+
 # ---- основной сценарий ----------------------------------------------------
 EFFECTIVE_TARGET=""
 if (( DO_INSTALL )); then
+  (( DO_COMPILE )) || die "--install требует сборку; уберите --no-compile"
   [[ -z "$TARGET" ]] && TARGET="$(detect_target)"
   EFFECTIVE_TARGET="$TARGET"
-  [[ "$EFFECTIVE_TARGET" == "mac" ]] && die "Для macOS используйте подписанный .app (не реализовано)"
+  validate_install_target "$EFFECTIVE_TARGET"
 fi
 
 install_deps
@@ -212,7 +219,7 @@ if (( DO_COMPILE )); then
     step "Сборка только текущей системы: $EFFECTIVE_TARGET"
     $PM run compile -- "$EFFECTIVE_TARGET"
     verify_artifact "$EFFECTIVE_TARGET"
-    check_runtime_deps "$EFFECTIVE_TARGET"
+    check_runtime_deps "$EFFECTIVE_TARGET" 1
     verify_electron
     install_local "$EFFECTIVE_TARGET"
   else

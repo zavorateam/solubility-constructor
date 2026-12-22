@@ -1,9 +1,11 @@
 import { isPlatformBrowser } from '@angular/common';
+import { CdkTrapFocus } from '@angular/cdk/a11y';
 import {
   ChangeDetectionStrategy,
   Component,
   computed,
   effect,
+  HostListener,
   inject,
   PLATFORM_ID,
   signal,
@@ -27,6 +29,7 @@ import {
   DEFAULT_STATUS_BACKGROUNDS,
   DEFAULT_TABLE_FONT_SIZE,
   DEFAULT_THRESHOLDS,
+  FORMAL_OXIDATION_STATES,
   FIPI_ANION_IDS,
   FIPI_CATION_IDS,
   FONT_OPTIONS,
@@ -38,6 +41,7 @@ import {
   getFontOption,
   getMaxRuleLevel,
   getThemeDefinition,
+  getTrivialNameReferences,
   INTERFACE_RADIUS_MAX,
   INTERFACE_RADIUS_MIN,
   isEditableStatus,
@@ -47,6 +51,7 @@ import {
   normalizeThresholds,
   OXIDATION_PRESET_ANION_IDS,
   OXIDATION_PRESET_CATION_IDS,
+  SPECIAL_CATION_SPECIES,
   parseFormulaTokens,
   resolveActivitySeries,
   resolveSolubility,
@@ -66,6 +71,7 @@ import {
   type DensityMode,
   type EditableStatus,
   type FormulaToken,
+  type FormalOxidationState,
   type IonTokens,
   type PaperOrientation,
   type PaperSize,
@@ -73,9 +79,12 @@ import {
   type SolubilityResolution,
   type SolubilityStatus,
   type SolubilityThresholds,
+  type SpecialCationSpecies,
   type StatusBackgroundMap,
+  type TrivialNameReferenceEntry,
   type ThemeId,
 } from './chemistry';
+import { APPEARANCE_REFERENCES, type AppearanceReference } from './chemistry-domain/appearance-catalog';
 import {
   buildCsvBytes,
   buildDocxBytes,
@@ -92,6 +101,14 @@ import {
   extractShareCode,
   extractVitalDataKey,
 } from './share-code';
+import {
+  NEUTRAL_COMPOUND_SPECIES,
+  SOLID_COMPOUND_SPECIES,
+  SOLID_PHASE_REFERENCES,
+  type NeutralCompoundSpecies,
+  type SolidCompoundSpecies,
+  type SolidPhaseReference,
+} from './chemistry-domain/species-catalog';
 
 function buildSteppedOptions(min: number, max: number, step: number): readonly number[] {
   const count = Math.round((max - min) / step);
@@ -104,6 +121,7 @@ function buildSteppedOptions(min: number, max: number, step: number): readonly n
 
 interface ElectronBridge {
   readonly isElectron?: boolean;
+  readonly openExternal?: (url: string) => Promise<boolean>;
   readonly printSheet?: (options?: {
     landscape?: boolean;
     pageSize?: string;
@@ -148,6 +166,25 @@ interface GroupedCations {
 interface GroupedAnions {
   readonly category: string;
   readonly items: readonly Anion[];
+}
+
+function buildCellContextText(cell: MatrixCellView): string {
+  const parts = [
+    cell.formula.isValid ? cell.formula.plainText : '',
+    `${cell.cation.name} + ${cell.anion.name}`,
+    cell.solubility.trivialName,
+    cell.solubility.label,
+    cell.solubility.description,
+    cell.formula.error,
+    (cell.solubility.status === 'P' || cell.solubility.status === 'M' || cell.solubility.status === 'N')
+      ? cell.solubility.concreteSolubility
+      : null,
+    cell.solubility.productFormula ? `Продукт: ${cell.solubility.productFormula}` : null,
+    cell.solubility.decompositionConditions ? `Условия: ${cell.solubility.decompositionConditions}` : null,
+    cell.solubility.solutionAppearanceNote,
+    cell.solubility.precipitateNote,
+  ];
+  return [...new Set(parts.map((part) => part?.trim()).filter((part): part is string => Boolean(part)))].join('; ');
 }
 
 type ActiveModal =
@@ -317,7 +354,7 @@ const CONFIRM_ACTION_META: Readonly<Record<ConfirmActionKind, ConfirmActionMeta>
   'reset-all': {
     title: 'Сбросить все настройки?',
     description:
-      'Таблица вернётся к стандартному набору ФИПИ (20×25), пользовательские ионы, цвета, пороги, шрифт, тема, правки ячеек и изменённые интервалы будут сброшены.',
+      'Таблица вернётся к стандартному набору ФИПИ (20×25), пользовательские ионы, цвета, доли легенды, шрифт, тема, правки ячеек и изменённые интервалы будут сброшены.',
     confirmLabel: 'Сбросить к стандарту ФИПИ',
     icon: 'restart_alt',
   },
@@ -341,9 +378,9 @@ const CONFIRM_ACTION_META: Readonly<Record<ConfirmActionKind, ConfirmActionMeta>
     icon: 'delete_outline',
   },
   'reset-thresholds': {
-    title: 'Сбросить пороги растворимости?',
-    description: 'Границы «Н / М» и «М / Р» вернутся к стандартным значениям 0.25 и 0.75.',
-    confirmLabel: 'Сбросить пороги',
+    title: 'Сбросить доли легенды?',
+    description: 'Доли сегментов легенды Н / М / Р вернутся к стандартному распределению 0.25 / 0.50 / 0.25. На химическую классификацию это не влияет.',
+    confirmLabel: 'Сбросить доли легенды',
     icon: 'tune',
   },
   'reset-activity': {
@@ -369,7 +406,7 @@ const STATUS_PICKER_ITEMS: readonly { readonly status: EditableStatus; readonly 
   { status: 'P', shortLabel: 'Р', title: 'Цвет растворимых (Р)' },
   { status: 'M', shortLabel: 'М', title: 'Цвет малорастворимых (М)' },
   { status: 'N', shortLabel: 'Н', title: 'Цвет нерастворимых (Н)' },
-  { status: 'R', shortLabel: '—', title: 'Цвет разлагающихся (—)' },
+  { status: 'R', shortLabel: '—', title: 'Цвет статуса: не выделяется из водного раствора / не существует (—)' },
   { status: 'U', shortLabel: '?', title: 'Цвет неизвестных (?)' },
 ];
 
@@ -378,7 +415,7 @@ const CELL_STATUS_CHOICES: readonly {
   readonly label: string;
   readonly title: string;
 }[] = [
-  { value: 'R', label: '—', title: 'В водной среде разлагается (—)' },
+  { value: 'R', label: '—', title: 'Не выделяется из водного раствора / не существует (—)' },
   { value: 'U', label: '?', title: 'Нет достоверных сведений (?)' },
   { value: 'N', label: 'Н', title: 'Не растворяется (Н)' },
   { value: 'M', label: 'М', title: 'Малорастворимо (М)' },
@@ -388,7 +425,7 @@ const CELL_STATUS_CHOICES: readonly {
 
 @Component({
   selector: 'app-root',
-  imports: [MatIconModule, ReactiveFormsModule],
+  imports: [CdkTrapFocus, MatIconModule, ReactiveFormsModule],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: {
     '(document:keydown.escape)': 'onEscapeKey()',
@@ -651,12 +688,12 @@ const CELL_STATUS_CHOICES: readonly {
             </div>
 
             <div class="search-row">
-              <label class="sr-only" for="cation-search">Поиск катиона</label>
+              <label class="sr-only" for="cation-search">Поиск по видам и справочнику</label>
               <input
                 id="cation-search"
                 type="search"
                 class="text-field"
-                placeholder="Поиск: Fe, железо, +3…"
+                placeholder="Поиск: Fe³⁺, PH₃, Al₄C₃, мирабилит…"
                 [value]="cationSearch()"
                 (input)="onCationSearch($event)"
               />
@@ -725,9 +762,19 @@ const CELL_STATUS_CHOICES: readonly {
                   </button>
                 }
               } @empty {
-                <p class="empty-filter-note">Катионы по запросу не найдены.</p>
+                <p class="empty-filter-note">
+                  Матричные катионы по запросу не найдены; справочные частицы, если они подходят,
+                  показаны отдельно ниже.
+                </p>
               }
             </div>
+
+            <p id="cation-search-status" class="sr-only" aria-live="polite" aria-atomic="true">
+              Найдено матричных катионов: {{ filteredCationCount() }}.
+              Выбрано катионов для матрицы: {{ selectedCations().length }}.
+              Найдено справочных записей:
+              {{ filteredSpecialCationSpecies().length + filteredFormalOxidationStates().length + (showPhosphoniumReference() ? 1 : 0) + filteredSolidCompoundSpecies().length + filteredNeutralCompoundSpecies().length + filteredSolidPhaseReferences().length + filteredTrivialNameReferences().length + filteredAppearanceReferences().length }}
+            </p>
 
             <div class="selected-header">
               <span class="selected-label">В таблице (столбцы)</span>
@@ -745,6 +792,13 @@ const CELL_STATUS_CHOICES: readonly {
             @if (selectedCations().length === 0) {
               <div class="empty-list-box">Катионы не выбраны</div>
             } @else {
+              @if (selectedCationSet().has('PH4')) {
+                <p class="empty-filter-note" role="status">
+                  В восстановленной конфигурации сохранён PH₄⁺ — справочный вид, не обычный
+                  матричный катион. Он оставлен в текущей таблице для совместимости; найдите PH₄⁺
+                  в справочных материалах для сведений об условиях его существования.
+                </p>
+              }
               <ul class="selected-list" aria-label="Выбранные катионы">
                 @for (cation of selectedCations(); track cation.id; let idx = $index) {
                   <li class="selected-item">
@@ -905,6 +959,11 @@ const CELL_STATUS_CHOICES: readonly {
                 <p class="empty-filter-note">Анионы по запросу не найдены.</p>
               }
             </div>
+
+            <p id="anion-search-status" class="sr-only" aria-live="polite" aria-atomic="true">
+              Найдено анионов: {{ filteredAnionCount() }}.
+              Выбрано анионов для матрицы: {{ selectedAnions().length }}.
+            </p>
 
             <div class="selected-header">
               <span class="selected-label">В таблице (строки)</span>
@@ -1098,19 +1157,24 @@ const CELL_STATUS_CHOICES: readonly {
             </div>
           </section>
 
-          <!-- Thresholds & Status Colors -->
+          <!-- Legend proportions & status colors -->
           <section class="rail-section" aria-labelledby="thresholds-heading">
             <div class="section-header">
-              <h2 id="thresholds-heading" class="section-title">Пороги и цвета статусов</h2>
+              <h2 id="thresholds-heading" class="section-title">Доли легенды и цвета статусов</h2>
               <button
                 type="button"
                 class="text-link-btn neutral"
                 (click)="openConfirmAction('reset-thresholds')"
-                title="Сбросить пороги (0.25 / 0.75)"
+                title="Сбросить доли легенды к распределению 0.25 / 0.50 / 0.25; химическая классификация не меняется"
               >
-                Сброс порогов
+                Сброс долей
               </button>
             </div>
+
+            <p class="empty-filter-note" id="legend-proportions-help">
+              Ползунки меняют только визуальные доли сегментов легенды Н / М / Р. Они не определяют
+              растворимость, не пересчитывают статусы соединений и не изменяют химическую классификацию.
+            </p>
 
             <div class="threshold-card">
               <div class="threshold-track" aria-hidden="true">
@@ -1136,7 +1200,7 @@ const CELL_STATUS_CHOICES: readonly {
 
               <div class="slider-line">
                 <div class="slider-head">
-                  <label for="threshold-insoluble">Граница «Н / М»</label>
+                  <label for="threshold-insoluble">Доля сегмента «Н»</label>
                   @if (editingThresholdField() === 'insoluble') {
                     <input
                       id="threshold-insoluble-manual"
@@ -1144,7 +1208,7 @@ const CELL_STATUS_CHOICES: readonly {
                       inputmode="decimal"
                       class="threshold-manual-input tabular-nums"
                       [formControl]="thresholdManualControl"
-                      aria-label="Ручной ввод границы Н / М"
+                      aria-label="Ручной ввод доли сегмента Н в легенде; химическая классификация не меняется"
                       (blur)="commitThresholdManual('insoluble')"
                       (keydown.enter)="$event.preventDefault(); commitThresholdManual('insoluble')"
                       (keydown.escape)="$event.stopPropagation(); $event.preventDefault(); cancelThresholdManual()"
@@ -1155,8 +1219,8 @@ const CELL_STATUS_CHOICES: readonly {
                       type="button"
                       class="threshold-value-btn tabular-nums"
                       (click)="startThresholdManual('insoluble')"
-                      title="Нажмите, чтобы ввести значение вручную"
-                      aria-label="Граница Н / М: нажмите для ввода вручную"
+                      title="Изменить долю сегмента Н в легенде; на химическую классификацию не влияет"
+                      aria-label="Доля сегмента Н в легенде: нажмите для ручного ввода; химическая классификация не меняется"
                     >
                       {{ thresholds().insoluble.toFixed(2) }}
                     </button>
@@ -1166,6 +1230,8 @@ const CELL_STATUS_CHOICES: readonly {
                   id="threshold-insoluble"
                   type="range"
                   class="range-input"
+                  aria-describedby="legend-proportions-help"
+                  aria-label="Доля сегмента Н в визуальной легенде; не влияет на химическую классификацию"
                   min="0"
                   max="0.98"
                   step="0.01"
@@ -1176,7 +1242,7 @@ const CELL_STATUS_CHOICES: readonly {
 
               <div class="slider-line">
                 <div class="slider-head">
-                  <label for="threshold-soluble">Граница «М / Р»</label>
+                  <label for="threshold-soluble">Суммарная доля сегментов «Н + М»</label>
                   @if (editingThresholdField() === 'soluble') {
                     <input
                       id="threshold-soluble-manual"
@@ -1184,7 +1250,7 @@ const CELL_STATUS_CHOICES: readonly {
                       inputmode="decimal"
                       class="threshold-manual-input tabular-nums"
                       [formControl]="thresholdManualControl"
-                      aria-label="Ручной ввод границы М / Р"
+                      aria-label="Ручной ввод суммарной доли сегментов Н и М в легенде; химическая классификация не меняется"
                       (blur)="commitThresholdManual('soluble')"
                       (keydown.enter)="$event.preventDefault(); commitThresholdManual('soluble')"
                       (keydown.escape)="$event.stopPropagation(); $event.preventDefault(); cancelThresholdManual()"
@@ -1195,8 +1261,8 @@ const CELL_STATUS_CHOICES: readonly {
                       type="button"
                       class="threshold-value-btn tabular-nums"
                       (click)="startThresholdManual('soluble')"
-                      title="Нажмите, чтобы ввести значение вручную"
-                      aria-label="Граница М / Р: нажмите для ввода вручную"
+                      title="Изменить суммарную долю сегментов Н и М в легенде; на химическую классификацию не влияет"
+                      aria-label="Суммарная доля сегментов Н и М в легенде: нажмите для ручного ввода; химическая классификация не меняется"
                     >
                       {{ thresholds().soluble.toFixed(2) }}
                     </button>
@@ -1206,6 +1272,8 @@ const CELL_STATUS_CHOICES: readonly {
                   id="threshold-soluble"
                   type="range"
                   class="range-input"
+                  aria-describedby="legend-proportions-help"
+                  aria-label="Суммарная доля сегментов Н и М в визуальной легенде; не влияет на химическую классификацию"
                   min="0.02"
                   max="1"
                   step="0.01"
@@ -1273,7 +1341,7 @@ const CELL_STATUS_CHOICES: readonly {
                 [checked]="showPrecipitateColors()"
                 (change)="onTogglePrecipitateColors($event)"
               />
-              <span>Цвета известных осадков</span>
+              <span>Цвета водных растворов и осадков</span>
             </label>
 
             <label class="checkbox-row">
@@ -1577,7 +1645,7 @@ const CELL_STATUS_CHOICES: readonly {
                   </span>
                   @if (isCustomThresholdActive()) {
                     <span class="paper-badge">
-                      Пороги: {{ thresholds().insoluble.toFixed(2) }} / {{ thresholds().soluble.toFixed(2) }}
+                      Доли легенды: {{ thresholds().insoluble.toFixed(2) }} / {{ thresholds().soluble.toFixed(2) }}
                     </span>
                   }
                 </p>
@@ -1614,6 +1682,9 @@ const CELL_STATUS_CHOICES: readonly {
                       <span>{{ detail.cation.name }} ({{ detail.cation.oxidationState }});</span>
                       <span>{{ detail.anion.name }}</span>
                     </div>
+                    @if (!detail.formula.isValid && detail.formula.error) {
+                      <div class="inspector-context">{{ detail.formula.error }}</div>
+                    }
                     <div class="inspector-math tabular-nums">
                       @if (detail.formula.isValid) {
                         <span>
@@ -1628,6 +1699,9 @@ const CELL_STATUS_CHOICES: readonly {
                             : (detail.solubility.mark ? detail.solubility.mark + ' — ' : '') + detail.solubility.label
                         }}
                       </strong>
+                      @if (detail.solubility.status === 'U' && detail.solubility.description) {
+                        <span>{{ detail.solubility.description }}</span>
+                      }
                       @if (
                         (detail.solubility.status === 'P' ||
                           detail.solubility.status === 'M' ||
@@ -1673,9 +1747,19 @@ const CELL_STATUS_CHOICES: readonly {
                     }
                     <div class="inspector-source">
                       <span>Источник: {{ detail.solubility.source }}</span>
+                      @if (detail.solubility.solutionAppearanceNote) {
+                        <span class="inspector-precipitate">
+                          @if (detail.solubility.solutionColor) {
+                            <span class="swatch-inline" [style.background-color]="detail.solubility.solutionColor"></span>
+                          }
+                          <span>{{ detail.solubility.solutionAppearanceNote }}</span>
+                        </span>
+                      }
                       @if (detail.solubility.precipitateNote) {
                         <span class="inspector-precipitate">
-                          <span class="swatch-inline" [style.background-color]="detail.solubility.precipitateColor ?? 'transparent'"></span>
+                          @if (detail.solubility.precipitateColor) {
+                            <span class="swatch-inline" [style.background-color]="detail.solubility.precipitateColor"></span>
+                          }
                           <span>{{ detail.solubility.precipitateNote }}</span>
                         </span>
                       } @else if (detail.hasOverride && detail.solubility.precipitateColor) {
@@ -1756,6 +1840,10 @@ const CELL_STATUS_CHOICES: readonly {
                   [class.density-large]="densityMode() === 'large'"
                   [class.no-formulas]="!showFormulas()"
                 >
+                  <caption class="sr-only">
+                    Матрица растворимости. Столбцы — катионы ({{ cationColumns().length }}), строки — анионы
+                    ({{ matrixRows().length }}). Каждая ячейка содержит формулу соединения и качественный статус.
+                  </caption>
                   <thead>
                     <tr>
                       <th scope="col" class="corner-cell">
@@ -1767,6 +1855,7 @@ const CELL_STATUS_CHOICES: readonly {
                           scope="col"
                           class="col-header"
                           [class.is-axis-hover]="hoveredColId() === col.cation.id"
+                          [attr.aria-label]="'Катион: ' + col.cation.name + ', степень окисления ' + col.cation.oxidationState"
                           [title]="col.cation.name + '; степень окисления ' + col.cation.oxidationState"
                         >
                           <span class="header-ion">
@@ -1786,6 +1875,7 @@ const CELL_STATUS_CHOICES: readonly {
                           scope="row"
                           class="row-header"
                           [class.is-axis-hover]="hoveredRowId() === row.anion.id"
+                          [attr.aria-label]="'Анион: ' + row.anion.name + ', ' + row.anion.category"
                           [title]="row.anion.name + '; ' + row.anion.category"
                         >
                           <span class="header-ion">
@@ -1825,32 +1915,23 @@ const CELL_STATUS_CHOICES: readonly {
                               (mouseleave)="clearHoveredCell()"
                               (focus)="setHoveredCell(cell.cation.id, cell.anion.id)"
                               (blur)="clearHoveredCell()"
-                              [attr.aria-label]="
-                                cell.formula.plainText +
-                                ' (' +
-                                cell.cation.name +
-                                ' + ' +
-                                cell.anion.name +
-                                '): ' +
-                                cell.solubility.label
-                              "
+                              [attr.aria-label]="buildCellContextText(cell)"
                               [attr.aria-pressed]="
                                 inspectedKey()?.cationId === cell.cation.id &&
                                 inspectedKey()?.anionId === cell.anion.id
                               "
-                              [title]="
-                                cell.formula.plainText +
-                                (cell.solubility.trivialName ? ' (' + cell.solubility.trivialName + ')' : '') +
-                                '; ' +
-                                cell.solubility.label +
-                                ((cell.solubility.status === 'P' || cell.solubility.status === 'M' || cell.solubility.status === 'N') && cell.solubility.concreteSolubility ? ' (' + cell.solubility.concreteSolubility + ')' : '') +
-                                (cell.solubility.productFormula ? '; продукт: ' + cell.solubility.productFormula : '') +
-                                (cell.solubility.decompositionConditions ? '; условия: ' + cell.solubility.decompositionConditions : '') +
-                                (cell.solubility.precipitateNote ? '; ' + cell.solubility.precipitateNote : '')
-                              "
+                              [title]="buildCellContextText(cell)"
                             >
                               @if (cell.hasOverride) {
                                 <span class="cell-override-dot" aria-hidden="true"></span>
+                              }
+                              @if (showPrecipitateColors() && cell.solubility.solutionColor) {
+                                <span
+                                  class="cell-solution-color-dot"
+                                  [style.background-color]="cell.solubility.solutionColor"
+                                  [attr.title]="cell.solubility.solutionAppearanceNote"
+                                  aria-hidden="true"
+                                ></span>
                               }
                               <span class="cell-mark">{{ cell.solubility.mark }}</span>
                               @if (showFormulas() && cell.solubility.status !== 'W') {
@@ -1892,11 +1973,11 @@ const CELL_STATUS_CHOICES: readonly {
                   </span>
                   <span class="legend-contrast-item">
                     <span class="legend-box status-n" [style.background-color]="legendBg('N')" [style.color]="legendInk('N')">Н</span>
-                    <span>не растворяется (меньше 0,01 г на 1000 г воды);</span>
+                    <span>не растворяется (&lt; 0,1 г / 100 г H₂O)</span>
                   </span>
                   <span class="legend-contrast-item">
                     <span class="legend-box status-r" [style.background-color]="legendBg('R')" [style.color]="legendInk('R')">—</span>
-                    <span>в водной среде разлагается</span>
+                    <span>не выделяется из водного раствора / не существует</span>
                   </span>
                   <span class="legend-contrast-item legend-contrast-wide">
                     <span class="legend-box status-u" [style.background-color]="legendBg('U')" [style.color]="legendInk('U')">?</span>
@@ -1914,11 +1995,11 @@ const CELL_STATUS_CHOICES: readonly {
                 </div>
                 <div class="legend-item">
                   <span class="legend-box status-n" [style.background-color]="legendBg('N')" [style.color]="legendInk('N')">Н</span>
-                  <span>нерастворимо (&lt; 0,01 г / 1000 г H₂O)</span>
+                  <span>нерастворимо (&lt; 0,1 г / 100 г H₂O)</span>
                 </div>
                 <div class="legend-item">
                   <span class="legend-box status-r" [style.background-color]="legendBg('R')" [style.color]="legendInk('R')">—</span>
-                  <span>в водной среде разлагается</span>
+                  <span>не выделяется из водного раствора / не существует</span>
                 </div>
                 <div class="legend-item">
                   <span class="legend-box status-u" [style.background-color]="legendBg('U')" [style.color]="legendInk('U')">?</span>
@@ -1983,6 +2064,237 @@ const CELL_STATUS_CHOICES: readonly {
         </main>
       </div>
 
+      <details class="reference-area" (toggle)="onReferenceAreaToggle($event)">
+        <summary class="reference-area-summary">
+          <strong>Справочные материалы</strong>
+          <span>Частицы, соединения, твёрдые фазы, тривиальные названия и окраска веществ</span>
+        </summary>
+        @if (referenceAreaOpen()) {
+        <div class="reference-area-content">
+            @if (
+              filteredSpecialCationSpecies().length > 0 ||
+              filteredFormalOxidationStates().length > 0 ||
+              showPhosphoniumReference()
+            ) {
+              <section class="cation-reference-section" aria-labelledby="cation-reference-heading">
+                <h3 id="cation-reference-heading" class="selected-label">Справочные катионные частицы</h3>
+                <p class="empty-filter-note">
+                  Комплексные B/Si-частицы и формальные степени окисления ниже доступны только для
+                  справки: они не являются строками матрицы и не участвуют в генерации солей.
+                  PH₄⁺ остаётся отдельным кислотно-зависимым видом каталога: для него описаны только
+                  PH₄Cl и PH₄I, твёрдые соли которых разлагаются в воде; количественная модель
+                  распределения PH₄⁺ по pH пока не установлена.
+                </p>
+                @for (species of filteredSpecialCationSpecies(); track species.id) {
+                  <article class="cation-reference-card">
+                    <div class="cation-reference-card-info">
+                      <strong>{{ species.displayFormula }} — {{ species.name }}</strong>
+                      <span>
+                        Центральный элемент: {{ species.centralElement }};
+                        степень окисления центрального атома: {{ species.centralAtomOxidationState }};
+                        полный заряд частицы: {{ formatChargeText(species.charge) }}
+                      </span>
+                      <span>Лиганды / координация: {{ species.ligandArchitecture }}</span>
+                      <span>Фаза: {{ species.phase }}</span>
+                      <span>Среда: {{ species.medium }}</span>
+                      <span>Условия: {{ species.conditions }}</span>
+                      <span>
+                        <strong>Ограничение:</strong>
+                        @if (species.centralElement === 'B') {
+                          только указанная архитектура [B(DMAP)₄]³⁺ с четырьмя DMAP-лигандами;
+                          это не свободный B³⁺ и не общий водный катион бора.
+                        } @else if (species.centralElement === 'Si') {
+                          только [Mes₃Si]⁺ в неводной среде; это не свободный Si⁴⁺ и не частица водной матрицы.
+                        } @else if (species.centralElement === 'O') {
+                          справочная запись гидратированного протона; не отдельная строка матрицы.
+                        } @else {
+                          специальная частица с указанной координацией; не отдельная строка матрицы.
+                        }
+                        В матрицу не добавляется.
+                      </span>
+                      <a
+                        [href]="species.sourceUrl"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        [attr.aria-label]="'Основной источник для ' + species.name + ' (открывается в новой вкладке)'"
+                      >
+                        Основной источник: {{ species.sourceUrl }} (открывается в новой вкладке)
+                      </a>
+                      @if (species.supportingSourceUrl) {
+                        <a
+                          [href]="species.supportingSourceUrl"
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          [attr.aria-label]="'Дополнительный источник для ' + species.name + ' (открывается в новой вкладке)'"
+                        >
+                          Дополнительный источник для {{ species.name }} (открывается в новой вкладке)
+                        </a>
+                      }
+                    </div>
+                  </article>
+                }
+
+                @for (state of filteredFormalOxidationStates(); track state.id) {
+                  <article class="cation-reference-card">
+                    <div class="cation-reference-card-info">
+                      <strong>{{ state.name }} — формальная степень окисления {{ state.oxidationState }}</strong>
+                      <span>Элемент: {{ state.symbol }}. Это справочная запись степени окисления и водной специации, а не свободный одноатомный катион.</span>
+                      <span>Водная специация: {{ state.aqueousSpeciation }}</span>
+                      <a
+                        [href]="state.sourceUrl"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        [attr.aria-label]="'Основной источник для ' + state.name + ' (открывается в новой вкладке)'"
+                      >
+                        Основной источник: {{ state.sourceUrl }} (открывается в новой вкладке)
+                      </a>
+                    </div>
+                  </article>
+                }
+
+                @if (showPhosphoniumReference()) {
+                  <article class="cation-reference-card">
+                    <div class="cation-reference-card-info">
+                      <strong>PH₄⁺ — {{ phosphoniumReference?.name }}</strong>
+                      <span>Центральный элемент: P; полный заряд частицы: +1; фаза: водный раствор; среда: кислые водные растворы.</span>
+                      <span>Растворённый PH₃ протонируется и образует PH₄⁺. Это условная по среде сопряжённая кислота фосфина; PH₄⁺ не следует считать всегда разлагающимся.</span>
+                      <span>PH₄⁺ — справочный вид, не обычный матричный катион.</span>
+                      <span>Отдельные твёрдые соли PH₄Cl и PH₄I разлагаются в воде с выделением PH₃. Это свойство солей при контакте с водой, а не утверждение о безусловном распаде любой частицы PH₄⁺.</span>
+                      @if (phosphoniumReference?.speciesContext?.sourceUrl; as sourceUrl) {
+                        <a
+                          [href]="sourceUrl"
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          aria-label="Источник по специации PH₄⁺ (открывается в новой вкладке)"
+                        >
+                          Основной источник: {{ sourceUrl }} (открывается в новой вкладке)
+                        </a>
+                      }
+                    </div>
+                  </article>
+                }
+              </section>
+            }
+
+            @if (filteredSolidCompoundSpecies().length + filteredNeutralCompoundSpecies().length + filteredSolidPhaseReferences().length > 0) {
+              <section class="cation-reference-section" aria-labelledby="compound-reference-heading">
+                <h3 id="compound-reference-heading" class="selected-label">Справочник соединений и твёрдых фаз</h3>
+                <p class="empty-filter-note">
+                  Эти записи описывают самостоятельные твёрдые фазы, нейтральные молекулы и кристаллогидраты.
+                  Они доступны только для поиска и чтения и не добавляются в матрицу ионных пар.
+                </p>
+                @for (species of filteredSolidCompoundSpecies(); track species.id) {
+                  <article class="cation-reference-card">
+                    <div class="cation-reference-card-info">
+                      <strong>{{ species.formula }} — {{ species.name }}</strong>
+                      <span>Фаза: твёрдое вещество; класс: {{ species.classification }}</span>
+                      <span>Поведение в воде: {{ species.aqueousBehavior }}</span>
+                      <span>В матрицу ионных пар не включается.</span>
+                      <a [href]="species.sourceUrl" target="_blank" rel="noopener noreferrer"
+                        [attr.aria-label]="'Источник для ' + species.name + ' (открывается в новой вкладке)'">
+                        Источник: {{ species.sourceUrl }} (открывается в новой вкладке)
+                      </a>
+                    </div>
+                  </article>
+                }
+                @for (species of filteredNeutralCompoundSpecies(); track species.id) {
+                  <article class="cation-reference-card">
+                    <div class="cation-reference-card-info">
+                      <strong>{{ species.formula }} — {{ species.name }}</strong>
+                      <span>Фаза: {{ species.phase === 'gas' ? 'газ' : 'жидкость' }}; нейтральная ковалентная молекула.</span>
+                      <span>Поведение в воде: {{ species.aqueousBehavior }}</span>
+                      @if (species.aqueousProducts) {
+                        <span>Продукты взаимодействия с водой: {{ species.aqueousProducts }}</span>
+                      }
+                      <span>В матрицу ионных пар не включается.</span>
+                      <a [href]="species.sourceUrl" target="_blank" rel="noopener noreferrer"
+                        [attr.aria-label]="'Источник для ' + species.name + ' (открывается в новой вкладке)'">
+                        Источник: {{ species.sourceUrl }} (открывается в новой вкладке)
+                      </a>
+                      @if (species.supportingSourceUrl) {
+                        <a [href]="species.supportingSourceUrl" target="_blank" rel="noopener noreferrer"
+                          [attr.aria-label]="'Дополнительный источник для ' + species.name + ' (открывается в новой вкладке)'">
+                          Дополнительный источник (открывается в новой вкладке)
+                        </a>
+                      }
+                    </div>
+                  </article>
+                }
+                @for (phase of filteredSolidPhaseReferences(); track phase.id) {
+                  <article class="cation-reference-card">
+                    <div class="cation-reference-card-info">
+                      <strong>{{ phase.formula }} — {{ phase.name }}</strong>
+                      <span>Безводная форма: {{ phase.parentAnhydrousFormula }}; вода кристаллизации: {{ phase.waterOfCrystallization }}</span>
+                      <span>{{ phase.isAnhydrousMatrixForm ? 'Безводная форма совпадает с формулой матрицы.' : 'Отдельная гидратная фаза; не подменяет безводную формулу матрицы.' }}</span>
+                      <span>Устойчивость и условия: {{ phase.stability }}</span>
+                      <a [href]="phase.sourceUrl" target="_blank" rel="noopener noreferrer"
+                        [attr.aria-label]="'Источник для ' + phase.name + ' (открывается в новой вкладке)'">
+                        Источник: {{ phase.sourceUrl }} (открывается в новой вкладке)
+                      </a>
+                      @if (phase.supportingSourceUrl) {
+                        <a [href]="phase.supportingSourceUrl" target="_blank" rel="noopener noreferrer"
+                          [attr.aria-label]="'Дополнительный источник для ' + phase.name + ' (открывается в новой вкладке)'">
+                          Дополнительный источник (открывается в новой вкладке)
+                        </a>
+                      }
+                    </div>
+                  </article>
+                }
+              </section>
+            }
+            @if (filteredTrivialNameReferences().length > 0) {
+              <section class="cation-reference-section" aria-labelledby="trivial-name-reference-heading">
+                <h3 id="trivial-name-reference-heading" class="selected-label">Тривиальные и распространённые названия</h3>
+                <p class="empty-filter-note">
+                  Названия приведены как поисковые соответствия к формальным парам катион/анион.
+                  Они не доказывают, что минеральное название, кристаллогидрат, раствор или техническая смесь
+                  имеют ту же формулу и фазу, что и матричная пара. Такие различия отмечены в самой записи.
+                </p>
+                @for (entry of filteredTrivialNameReferences(); track entry.id) {
+                  <article class="cation-reference-card">
+                    <div class="cation-reference-card-info">
+                      <strong>{{ entry.trivialName }}</strong>
+                      <span>Формула матричной пары: {{ entry.formula }}</span>
+                      <span>Ионная пара: {{ entry.cationName }} + {{ entry.anionName }}</span>
+                    </div>
+                  </article>
+                }
+              </section>
+            }
+            @if (filteredAppearanceReferences().length > 0) {
+              <section class="cation-reference-section" aria-labelledby="appearance-reference-heading">
+                <h3 id="appearance-reference-heading" class="selected-label">Окраска веществ, растворов и осадков</h3>
+                <p class="empty-filter-note">
+                  Цвет указан для конкретной формы и среды. Цвет раствора, свежего осадка,
+                  состарившегося осадка и кристаллогидрата не переносится автоматически на безводную соль.
+                  Цветовые плашки — приблизительные экранные образцы, не результат колориметрии.
+                </p>
+                @for (entry of filteredAppearanceReferences(); track entry.id) {
+                  <article class="cation-reference-card appearance-reference-card">
+                    <span
+                      class="appearance-reference-swatch"
+                      [style.background-color]="entry.swatchHex"
+                      role="img"
+                      [attr.aria-label]="'Условный образец цвета: ' + entry.appearance"
+                    ></span>
+                    <div class="cation-reference-card-info">
+                      <strong>{{ entry.formula }} — {{ entry.name }}</strong>
+                      <span>{{ entry.kind === 'solid' ? 'Твёрдое вещество' : entry.kind === 'aqueous-solution' ? 'Водный раствор' : 'Осадок' }}; форма: {{ entry.form }}</span>
+                      <span>Окраска: {{ entry.appearance }}</span>
+                      <span>{{ entry.note }}</span>
+                      <a [href]="entry.sourceUrl" target="_blank" rel="noopener noreferrer"
+                        [attr.aria-label]="'Источник для ' + entry.name + ' (открывается в новой вкладке)'">
+                        Источник: {{ entry.sourceTitle }} (открывается в новой вкладке)
+                      </a>
+                    </div>
+                  </article>
+                }
+              </section>
+            }
+        </div>
+        }
+      </details>
+
       <!-- Custom Cation Modal -->
       @if (activeModal() === 'custom-cation') {
         <div class="modal-backdrop print-hide">
@@ -1990,6 +2302,8 @@ const CELL_STATUS_CHOICES: readonly {
           <div
             id="customCationDialog"
             class="modal-card"
+            cdkTrapFocus
+            [cdkTrapFocusAutoCapture]="true"
             role="dialog"
             aria-modal="true"
             aria-labelledby="custom-cation-title"
@@ -2071,6 +2385,8 @@ const CELL_STATUS_CHOICES: readonly {
           <div
             id="customAnionDialog"
             class="modal-card"
+            cdkTrapFocus
+            [cdkTrapFocusAutoCapture]="true"
             role="dialog"
             aria-modal="true"
             aria-labelledby="custom-anion-title"
@@ -2152,6 +2468,8 @@ const CELL_STATUS_CHOICES: readonly {
           <div
             id="shareDialog"
             class="modal-card"
+            cdkTrapFocus
+            [cdkTrapFocusAutoCapture]="true"
             role="dialog"
             aria-modal="true"
             aria-labelledby="share-dialog-title"
@@ -2163,7 +2481,7 @@ const CELL_STATUS_CHOICES: readonly {
               </button>
             </div>
             <p class="empty-text">
-              Буквенно-цифровой код содержит выбранные ионы, пользовательские ионы, пороги, цвета, тему, шрифт, скругление интерфейса, параметры листа, ряд активности и правки ячеек.
+              Буквенно-цифровой код содержит выбранные ионы, пользовательские ионы, настройки долей легенды, цвета, тему, шрифт, скругление интерфейса, параметры листа, ряд активности и правки ячеек.
             </p>
             <label class="rule-field-label" for="shareCodeOutput">
               <span>Код конфигурации</span>
@@ -2196,6 +2514,8 @@ const CELL_STATUS_CHOICES: readonly {
           <div
             id="restoreDialog"
             class="modal-card"
+            cdkTrapFocus
+            [cdkTrapFocusAutoCapture]="true"
             role="dialog"
             aria-modal="true"
             aria-labelledby="restore-dialog-title"
@@ -2212,12 +2532,12 @@ const CELL_STATUS_CHOICES: readonly {
                 @if (pendingRestoreMode() === 'vital') {
                   <span class="restore-mode-badge">Режим: только данные (экспортная метка)</span>
                   <p class="empty-text">
-                    <strong>Подтвердите восстановление данных.</strong> Будут загружены выбранные ионы, ряд активности и пороги растворимости. Тема, шрифт, лист, цвета и интерфейс останутся прежними.
+                    <strong>Подтвердите восстановление данных.</strong> Будут загружены выбранные ионы, ряд активности и настройки долей легенды. Тема, шрифт, лист, цвета и интерфейс останутся прежними.
                   </p>
                 } @else {
                   <span class="restore-mode-badge">Режим: полная конфигурация</span>
                   <p class="empty-text">
-                    <strong>Подтвердите замену текущей конфигурации.</strong> Текущая таблица, выбранные ионы, пороги, цвета и правки ячеек будут перезаписаны данными из кода.
+                    <strong>Подтвердите замену текущей конфигурации.</strong> Текущая таблица, выбранные ионы, настройки долей легенды, цвета и правки ячеек будут перезаписаны данными из кода.
                   </p>
                 }
                 <div class="modal-preview tabular-nums">
@@ -2228,7 +2548,7 @@ const CELL_STATUS_CHOICES: readonly {
                     }
                   </span>
                   <span class="paper-badge">
-                    Пороги: {{ previewCfg.threshold.insoluble.toFixed(2) }} / {{ previewCfg.threshold.soluble.toFixed(2) }}
+                    Доли легенды: {{ previewCfg.threshold.insoluble.toFixed(2) }} / {{ previewCfg.threshold.soluble.toFixed(2) }}
                   </span>
                 </div>
                 <div class="modal-actions">
@@ -2276,6 +2596,8 @@ const CELL_STATUS_CHOICES: readonly {
           <div
             id="confirmActionDialog"
             class="modal-card"
+            cdkTrapFocus
+            [cdkTrapFocusAutoCapture]="true"
             role="dialog"
             aria-modal="true"
             aria-labelledby="confirm-action-title"
@@ -2305,6 +2627,8 @@ const CELL_STATUS_CHOICES: readonly {
           <div
             id="cellEditorDialog"
             class="modal-card"
+            cdkTrapFocus
+            [cdkTrapFocusAutoCapture]="true"
             role="dialog"
             aria-modal="true"
             aria-labelledby="cell-editor-title"
@@ -2440,6 +2764,8 @@ const CELL_STATUS_CHOICES: readonly {
           <div
             id="saveTableDialog"
             class="modal-card"
+            cdkTrapFocus
+            [cdkTrapFocusAutoCapture]="true"
             role="dialog"
             aria-modal="true"
             aria-labelledby="save-table-title"
@@ -2483,6 +2809,8 @@ const CELL_STATUS_CHOICES: readonly {
           <div
             id="importTableDialog"
             class="modal-card"
+            cdkTrapFocus
+            [cdkTrapFocusAutoCapture]="true"
             role="dialog"
             aria-modal="true"
             aria-labelledby="import-table-title"
@@ -2546,6 +2874,8 @@ const CELL_STATUS_CHOICES: readonly {
           <div
             id="headerCustomizeDialog"
             class="modal-card"
+            cdkTrapFocus
+            [cdkTrapFocusAutoCapture]="true"
             role="dialog"
             aria-modal="true"
             aria-labelledby="header-customize-title"
@@ -2590,6 +2920,8 @@ const CELL_STATUS_CHOICES: readonly {
           <div
             id="printPreviewDialog"
             class="modal-card modal-card-wide"
+            cdkTrapFocus
+            [cdkTrapFocusAutoCapture]="true"
             role="dialog"
             aria-modal="true"
             aria-labelledby="print-preview-title"
@@ -2713,6 +3045,7 @@ export class App {
 
   readonly cationSearch = signal('');
   readonly anionSearch = signal('');
+  readonly referenceAreaOpen = signal(false);
   readonly selectedCationPickerId = signal('Rb1');
   readonly selectedAnionPickerId = signal('CN1');
   readonly selectedAvailableMetalId = signal('');
@@ -2804,6 +3137,8 @@ export class App {
 
   readonly allCations = computed<readonly Cation[]>(() => [...CATIONS, ...this.customCations()]);
   readonly allAnions = computed<readonly Anion[]>(() => [...ANIONS, ...this.customAnions()]);
+  readonly phosphoniumReference = CATIONS.find((cation) => cation.id === 'PH4');
+  readonly buildCellContextText = buildCellContextText;
 
   readonly selectedCationSet = computed(() => new Set(this.selectedCationIds()));
   readonly selectedAnionSet = computed(() => new Set(this.selectedAnionIds()));
@@ -2918,21 +3253,51 @@ export class App {
       .toLowerCase()
       .replaceAll('ё', 'е')
       .replaceAll('й', 'и')
-      .replace(/[₀₁₂₃₄₅₆₇₈₉]/g, (ch) => String('₀₁₂₃₄₅₆₇₈₉'.indexOf(ch)));
+      .replace(/[₀₁₂₃₄₅₆₇₈₉]/g, (ch) => String('₀₁₂₃₄₅₆₇₈₉'.indexOf(ch)))
+      .replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹]/g, (ch) => String('⁰¹²³⁴⁵⁶⁷⁸⁹'.indexOf(ch)))
+      .replaceAll('⁺', '+')
+      .replace(/[⁻−]/g, '-');
+  }
+
+  private matchesSearchFields(query: string, values: readonly string[]): boolean {
+    const normalizedQuery = this.normalizeSearchText(query);
+    if (!normalizedQuery) {
+      return true;
+    }
+
+    const fields = values.map((value) => this.normalizeSearchText(value)).filter(Boolean);
+    const terms = normalizedQuery.split(/\s+/).filter(Boolean);
+    if (terms.every((term) => fields.some((field) => field.includes(term)))) {
+      return true;
+    }
+
+    // Also accept compact notations such as B3+ and Si4+, where element and
+    // oxidation state are displayed in separate fields in the reference card.
+    const compactQuery = normalizedQuery.replace(/[\s()[\]{}^_+-]/g, '');
+    return Boolean(
+      compactQuery &&
+        fields.some((field) => field.replace(/[\s()[\]{}^_+-]/g, '').includes(compactQuery)),
+    );
   }
 
   readonly groupedCations = computed<readonly GroupedCations[]>(() => {
     const query = this.normalizeSearchText(this.cationSearch());
     const filtered = this.allCations().filter((ion) => {
+      if (ion.id === 'PH4') {
+        return false;
+      }
       if (!query) {
         return true;
       }
-      return (
-        this.normalizeSearchText(ion.name).includes(query) ||
-        this.normalizeSearchText(ion.symbol).includes(query) ||
-        this.normalizeSearchText(ion.oxidationState).includes(query) ||
-        this.normalizeSearchText(ion.category).includes(query)
-      );
+      return this.matchesSearchFields(query, [
+        ion.id,
+        ion.name,
+        ion.symbol,
+        ion.oxidationState,
+        `${ion.symbol}${ion.oxidationState}`,
+        `${ion.symbol}${ion.charge > 0 ? '+' : '-'}${Math.abs(ion.charge) === 1 ? '' : Math.abs(ion.charge)}`,
+        ion.category,
+      ]);
     });
 
     const groups = new Map<string, Cation[]>();
@@ -2943,6 +3308,115 @@ export class App {
     }
 
     return Array.from(groups.entries()).map(([category, items]) => ({ category, items }));
+  });
+
+  readonly filteredCationCount = computed(() =>
+    this.groupedCations().reduce((count, group) => count + group.items.length, 0),
+  );
+
+  readonly filteredSpecialCationSpecies = computed<readonly SpecialCationSpecies[]>(() => {
+    const query = this.normalizeSearchText(this.cationSearch());
+    return SPECIAL_CATION_SPECIES.filter((species) => {
+      if (!query) {
+        return true;
+      }
+      return this.matchesSearchFields(query, [
+        species.id,
+        species.name,
+        species.formula,
+        species.displayFormula,
+        species.centralElement,
+        species.centralAtomOxidationState,
+        `${species.centralElement}${species.centralAtomOxidationState}`,
+        `${species.centralElement}${this.formatChargeText(species.charge)}`,
+        species.ligandArchitecture,
+        species.phase,
+        species.medium,
+        species.conditions,
+      ]);
+    });
+  });
+
+  readonly filteredFormalOxidationStates = computed<readonly FormalOxidationState[]>(() => {
+    const query = this.normalizeSearchText(this.cationSearch());
+    return FORMAL_OXIDATION_STATES.filter((state) => {
+      if (!query) {
+        return true;
+      }
+      return this.matchesSearchFields(query, [
+        state.id,
+        state.name,
+        state.symbol,
+        state.oxidationState,
+        `${state.symbol}${state.oxidationState}`,
+        state.aqueousSpeciation,
+      ]);
+    });
+  });
+
+  readonly filteredSolidCompoundSpecies = computed<readonly SolidCompoundSpecies[]>(() => {
+    const query = this.cationSearch();
+    return SOLID_COMPOUND_SPECIES.filter((species) => this.matchesSearchFields(query, [
+      species.id, species.formula, species.name, species.classification, species.aqueousBehavior,
+    ]));
+  });
+
+  readonly filteredNeutralCompoundSpecies = computed<readonly NeutralCompoundSpecies[]>(() => {
+    const query = this.cationSearch();
+    return NEUTRAL_COMPOUND_SPECIES.filter((species) => this.matchesSearchFields(query, [
+      species.id, species.formula, species.name, species.aqueousBehavior, species.aqueousProducts ?? '',
+    ]));
+  });
+
+  readonly filteredSolidPhaseReferences = computed<readonly SolidPhaseReference[]>(() => {
+    const query = this.cationSearch();
+    return SOLID_PHASE_REFERENCES.filter((phase) => this.matchesSearchFields(query, [
+      phase.id, phase.formula, phase.name, phase.parentAnhydrousFormula, phase.stability,
+    ]));
+  });
+
+  readonly filteredTrivialNameReferences = computed<readonly TrivialNameReferenceEntry[]>(() => {
+    const query = this.cationSearch();
+    return getTrivialNameReferences().filter((entry) => this.matchesSearchFields(query, [
+      entry.id,
+      entry.formula,
+      entry.trivialName,
+      entry.cationName,
+      entry.anionName,
+    ]));
+  });
+
+  readonly filteredAppearanceReferences = computed<readonly AppearanceReference[]>(() => {
+    const query = this.cationSearch();
+    return APPEARANCE_REFERENCES.filter((entry) => this.matchesSearchFields(query, [
+      entry.id,
+      entry.formula,
+      entry.name,
+      entry.kind,
+      entry.form,
+      entry.appearance,
+      entry.note,
+    ]));
+  });
+
+  readonly showPhosphoniumReference = computed(() => {
+    const query = this.normalizeSearchText(this.cationSearch());
+    if (!query) {
+      return true;
+    }
+    const phosphonium = this.phosphoniumReference;
+    return this.matchesSearchFields(query, [
+      phosphonium?.name ?? '',
+      phosphonium?.symbol ?? '',
+      phosphonium?.speciesContext?.medium ?? '',
+      phosphonium?.speciesContext?.conditions ?? '',
+      'PH4',
+      'PH₄⁺',
+      'PH3',
+      'фосфин',
+      'фосфоний',
+      'кислая водная среда',
+    ]);
   });
 
   readonly groupedAnions = computed<readonly GroupedAnions[]>(() => {
@@ -2967,6 +3441,10 @@ export class App {
 
     return Array.from(groups.entries()).map(([category, items]) => ({ category, items }));
   });
+
+  readonly filteredAnionCount = computed(() =>
+    this.groupedAnions().reduce((count, group) => count + group.items.length, 0),
+  );
 
   readonly activeCationPickerId = computed(() => {
     const preferred = this.selectedCationPickerId();
@@ -3802,7 +4280,7 @@ export class App {
 
   resetThresholds(): void {
     this.thresholds.set({ ...DEFAULT_THRESHOLDS });
-    this.showToast('Пороги растворимости сброшены (0.25 / 0.75)');
+    this.showToast('Доли легенды сброшены (0.25 / 0.50 / 0.25)');
   }
 
   onStatusColorChange(status: EditableStatus, event: Event): void {
@@ -4433,6 +4911,30 @@ export class App {
     if (this.isBrowser) {
       void this.tryLoadFromLocationHash();
     }
+  }
+
+  onReferenceAreaToggle(event: Event): void {
+    const details = event.target;
+    if (details instanceof HTMLDetailsElement) {
+      this.referenceAreaOpen.set(details.open);
+    }
+  }
+
+  @HostListener('click', ['$event'])
+  onExternalLinkClick(event: MouseEvent): void {
+    if (!this.isBrowser || !window.electronApi?.isElectron || !window.electronApi.openExternal) {
+      return;
+    }
+    const target = event.target;
+    if (!(target instanceof Element)) {
+      return;
+    }
+    const anchor = target.closest<HTMLAnchorElement>('a[target="_blank"]');
+    if (!anchor) {
+      return;
+    }
+    event.preventDefault();
+    void window.electronApi.openExternal(anchor.href).catch(() => undefined);
   }
 
   printTable(): void {

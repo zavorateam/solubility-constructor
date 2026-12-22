@@ -1,7 +1,7 @@
 import {
   ACTIVITY_SERIES,
-  ANIONS,
-  CATIONS,
+  PERSISTED_ANION_IDS,
+  PERSISTED_CATION_IDS,
   createDefaultConfig,
   normalizeThresholds,
   sanitizePersistedConfig,
@@ -68,6 +68,11 @@ const V1_ACTIVITY_BITS = 27;
 const V1_PAYLOAD_BITS = 4 + V1_CATION_BITS + V1_ANION_BITS + V1_ACTIVITY_BITS + 7 + 7; // 132 bits
 const V1_PAYLOAD_BYTES = 17; // ceil(132 / 8)
 const V1_TOTAL_LIMIT = 1n << BigInt(V1_PAYLOAD_BITS + 16); // 148 bits < 36^29
+
+// V1 used the first 56 cation and 31 anion positions of the original catalogs.
+// Keep those positions frozen via the persistence schema, never the current UI arrays.
+const V1_CATION_IDS = PERSISTED_CATION_IDS.slice(0, V1_CATION_BITS);
+const V1_ANION_IDS = PERSISTED_ANION_IDS.slice(0, V1_ANION_BITS);
 
 const CRC32_TABLE: Uint32Array = (() => {
   const table = new Uint32Array(256);
@@ -151,12 +156,12 @@ export function encodeVitalDataKey(config: PersistedConfig): string {
   const safe = sanitizePersistedConfig(config);
   const cationMask = packIdBitmask(
     safe.metals,
-    CATIONS.map((c) => c.id),
+    PERSISTED_CATION_IDS,
     VITAL_CATION_BITS,
   );
   const anionMask = packIdBitmask(
     safe.anions,
-    ANIONS.map((a) => a.id),
+    PERSISTED_ANION_IDS,
     VITAL_ANION_BITS,
   );
   const activityMask = packIdBitmask(
@@ -263,12 +268,12 @@ export function decodeVitalDataKey(rawInput: string, baseConfig: PersistedConfig
 
   const metals = unpackIdBitmask(
     cationMask,
-    CATIONS.map((c) => c.id),
+    isLegacyV1 ? V1_CATION_IDS : PERSISTED_CATION_IDS,
     cationBits,
   );
   const anions = unpackIdBitmask(
     anionMask,
-    ANIONS.map((a) => a.id),
+    isLegacyV1 ? V1_ANION_IDS : PERSISTED_ANION_IDS,
     anionBits,
   );
   const activity = unpackIdBitmask(

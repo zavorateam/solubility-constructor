@@ -1,5 +1,5 @@
 import { TestBed } from '@angular/core/testing';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from './app';
 
 describe('App Component — Interactive Solubility Constructor', () => {
@@ -19,6 +19,276 @@ describe('App Component — Interactive Solubility Constructor', () => {
     );
     expect(compiled.querySelectorAll('thead th.col-header').length).toBe(20);
     expect(compiled.querySelectorAll('tbody tr').length).toBe(25);
+    expect(compiled.querySelector('table.solubility-matrix caption')?.textContent).toContain(
+      'Столбцы — катионы',
+    );
+    expect(compiled.querySelector('thead th.col-header')?.getAttribute('aria-label')).toContain(
+      'Катион:',
+    );
+    expect(compiled.querySelector('tbody th.row-header')?.getAttribute('aria-label')).toContain(
+      'Анион:',
+    );
+  });
+
+  it('renders searchable ion references outside the constructor sidebar', () => {
+    const fixture = TestBed.createComponent(App);
+    const app = fixture.componentInstance;
+    fixture.detectChanges();
+
+    const compiled = fixture.nativeElement as HTMLElement;
+    const referenceArea = compiled.querySelector('.reference-area');
+    expect(referenceArea).not.toBeNull();
+    expect(referenceArea?.tagName).toBe('DETAILS');
+    expect((referenceArea as HTMLDetailsElement | null)?.open).toBe(false);
+    expect(referenceArea?.querySelector('summary')?.textContent).toContain('Справочные материалы');
+    expect(referenceArea?.querySelector('.reference-area-content')).toBeNull();
+    expect(referenceArea?.querySelector('.cation-reference-section')).toBeNull();
+    expect(compiled.querySelector('#constructor-sidebar .cation-reference-section')).toBeNull();
+
+    (referenceArea?.querySelector('summary') as HTMLElement).click();
+    referenceArea?.dispatchEvent(new Event('toggle'));
+    fixture.detectChanges();
+    expect((referenceArea as HTMLDetailsElement).open).toBe(true);
+    expect(referenceArea?.querySelector('.cation-reference-section')).not.toBeNull();
+
+    app.cationSearch.set('PH4');
+    fixture.detectChanges();
+    expect(referenceArea?.textContent).toContain('PH₄⁺');
+    expect(referenceArea?.textContent).toContain('справочный вид, не обычный матричный катион');
+    expect(app.groupedCations().flatMap((group) => group.items.map((cation) => cation.id))).not.toContain('PH4');
+    const quickAddButtons = Array.from(compiled.querySelectorAll('.catalog-quick-grid .ion-catalog-btn')) as HTMLButtonElement[];
+    expect(quickAddButtons.some((button) => button.title.includes('Фосфоний') || button.getAttribute('aria-label')?.includes('Фосфоний'))).toBe(false);
+    expect(Array.from(compiled.querySelectorAll('#cation-select option')).some((option) => (option as HTMLOptionElement).value === 'PH4')).toBe(false);
+  });
+
+  it('delegates target blank links to the Electron bridge and leaves other clicks alone', () => {
+    const fixture = TestBed.createComponent(App);
+    fixture.detectChanges();
+    const previousBridge = window.electronApi;
+    const openExternal = vi.fn().mockResolvedValue(true);
+    window.electronApi = { isElectron: true, openExternal };
+
+    try {
+      const targetBlank = document.createElement('a');
+      targetBlank.href = 'https://example.com/reference';
+      targetBlank.target = '_blank';
+      const child = document.createElement('span');
+      targetBlank.appendChild(child);
+      fixture.nativeElement.appendChild(targetBlank);
+
+      const delegatedClick = new MouseEvent('click', { bubbles: true, cancelable: true });
+      child.dispatchEvent(delegatedClick);
+      expect(openExternal).toHaveBeenCalledOnce();
+      expect(openExternal).toHaveBeenCalledWith('https://example.com/reference');
+      expect(delegatedClick.defaultPrevented).toBe(true);
+
+      const ordinaryLink = document.createElement('a');
+      ordinaryLink.href = '#same-page';
+      fixture.nativeElement.appendChild(ordinaryLink);
+      const ordinaryClick = new MouseEvent('click', { bubbles: true, cancelable: true });
+      ordinaryLink.dispatchEvent(ordinaryClick);
+      expect(openExternal).toHaveBeenCalledOnce();
+      expect(ordinaryClick.defaultPrevented).toBe(false);
+    } finally {
+      if (previousBridge) {
+        window.electronApi = previousBridge;
+      } else {
+        delete window.electronApi;
+      }
+    }
+  });
+
+  it('keeps target blank browser links on the native browser path outside Electron', () => {
+    const fixture = TestBed.createComponent(App);
+    fixture.detectChanges();
+    const previousBridge = window.electronApi;
+    const openExternal = vi.fn().mockResolvedValue(true);
+    window.electronApi = { isElectron: false, openExternal };
+
+    try {
+      const anchor = document.createElement('a');
+      anchor.href = 'https://example.com/reference';
+      anchor.target = '_blank';
+      fixture.nativeElement.appendChild(anchor);
+      const click = new MouseEvent('click', { bubbles: true, cancelable: true });
+      anchor.dispatchEvent(click);
+
+      expect(openExternal).not.toHaveBeenCalled();
+      expect(click.defaultPrevented).toBe(false);
+    } finally {
+      if (previousBridge) {
+        window.electronApi = previousBridge;
+      } else {
+        delete window.electronApi;
+      }
+    }
+  });
+
+  it('builds cell tooltips with ion context and useful explanations for PH4 and Cu(I)', () => {
+    const fixture = TestBed.createComponent(App);
+    const app = fixture.componentInstance;
+    app.clearAll();
+    app.addCationById('PH4');
+    app.addAnionById('Br1');
+    fixture.detectChanges();
+
+    const compiled = fixture.nativeElement as HTMLElement;
+    const phosphoniumCell = compiled.querySelector('.cell-trigger') as HTMLButtonElement;
+    const phosphoniumTooltip = phosphoniumCell.getAttribute('title') ?? '';
+    expect(phosphoniumTooltip.trim()).not.toBe('');
+    expect(phosphoniumCell.getAttribute('aria-label')).toBe(phosphoniumTooltip);
+    expect(phosphoniumTooltip).not.toMatch(/^—\s*[;—]/);
+    expect(phosphoniumTooltip).toContain('Фосфоний (фосфаний) + Бромид');
+    expect(phosphoniumTooltip).toContain('подтверждены только пары с Cl1, I1');
+    phosphoniumCell.click();
+    fixture.detectChanges();
+    expect(compiled.querySelector('.inspector-context')?.textContent).toContain(
+      'подтверждены только пары с Cl1, I1',
+    );
+
+    app.clearAll();
+    app.addCationById('Cu1');
+    app.addAnionById('Cl1');
+    fixture.detectChanges();
+
+    const copperTooltip = (compiled.querySelector('.cell-trigger') as HTMLButtonElement).getAttribute('title') ?? '';
+    expect(copperTooltip).toContain('CuCl');
+    expect(copperTooltip).toContain('Медь(I) + Хлорид');
+    expect(copperTooltip).toContain('Практически нерастворимо');
+    expect(copperTooltip).toContain('Практически не растворяется');
+    expect(copperTooltip).not.toMatch(/^—\s*[;—]/);
+  });
+
+  it('uses neutral R status wording in picker, manual choice, and both rendered legends', () => {
+    const fixture = TestBed.createComponent(App);
+    const app = fixture.componentInstance;
+    const rStatusColor = app.statusPickerItems.find((item) => item.status === 'R');
+    const rManualChoice = app.cellStatusChoices.find((choice) => choice.value === 'R');
+    const neutralWording = 'не выделяется из водного раствора / не существует';
+
+    expect(rStatusColor?.title.toLowerCase()).toContain(neutralWording);
+    expect(rManualChoice?.title.toLowerCase()).toContain(neutralWording);
+    expect(rStatusColor?.title).not.toContain('разлагается');
+    expect(rManualChoice?.title).not.toContain('разлагается');
+
+    fixture.detectChanges();
+    const compiled = fixture.nativeElement as HTMLElement;
+    const normalLegend = compiled.querySelector('.legend-bar')?.textContent?.toLowerCase() ?? '';
+    expect(normalLegend).toContain(neutralWording);
+    expect(normalLegend).not.toContain('в водной среде разлагается');
+    expect(normalLegend).toContain('нерастворимо (< 0,1 г / 100 г h₂o)');
+    expect(normalLegend).not.toContain('0,01 г / 1000 г');
+
+    app.setTheme('contrast');
+    fixture.detectChanges();
+    const contrastLegend = compiled.querySelector('.legend-contrast-grid')?.textContent?.toLowerCase() ?? '';
+    expect(contrastLegend).toContain(neutralWording);
+    expect(contrastLegend).not.toContain('в водной среде разлагается');
+    expect(contrastLegend).toContain('не растворяется (< 0,1 г / 100 г h₂o)');
+    expect(contrastLegend).not.toContain('0,01 г / 1000 г');
+  });
+
+  it('keeps removed formal oxidation IDs inert when loading a legacy localStorage config', () => {
+    window.localStorage.setItem(
+      'solubility-table-constructor-v1',
+      JSON.stringify({ metals: ['As3', 'Sb3', 'Fe6', 'Na1'], anions: ['Cl1'] }),
+    );
+
+    const fixture = TestBed.createComponent(App);
+    const app = fixture.componentInstance;
+    fixture.detectChanges();
+
+    expect(app.selectedCationIds()).toEqual(['As3', 'Sb3', 'Fe6', 'Na1']);
+    expect(app.selectedCations().map((cation) => cation.id)).toEqual(['Na1']);
+    expect(fixture.nativeElement.querySelectorAll('thead th.col-header')).toHaveLength(1);
+    expect(JSON.parse(window.localStorage.getItem('solubility-table-constructor-v1') ?? '{}').metals)
+      .toEqual(['As3', 'Sb3', 'Fe6', 'Na1']);
+  });
+
+  it('preserves a legacy saved PH4 selection and explains its reference-only status', () => {
+    window.localStorage.setItem(
+      'solubility-table-constructor-v1',
+      JSON.stringify({ metals: ['PH4'], anions: ['Cl1'] }),
+    );
+
+    const fixture = TestBed.createComponent(App);
+    const app = fixture.componentInstance;
+    fixture.detectChanges();
+
+    expect(app.selectedCationIds()).toEqual(['PH4']);
+    expect(app.selectedCations().map((cation) => cation.id)).toEqual(['PH4']);
+    expect(fixture.nativeElement.querySelector('.selected-list')?.textContent).toContain('Фосфоний');
+    expect(fixture.nativeElement.textContent).toContain('В восстановленной конфигурации сохранён PH₄⁺');
+    expect(JSON.parse(window.localStorage.getItem('solubility-table-constructor-v1') ?? '{}').metals)
+      .toEqual(['PH4']);
+  });
+
+  it('moves focus into modal dialogs and restores it to the opener after close', async () => {
+    const fixture = TestBed.createComponent(App);
+    const app = fixture.componentInstance;
+    fixture.detectChanges();
+
+    // jsdom has no layout engine. Give the CDK visibility check a measurable
+    // rectangle so the test exercises the same focus-trap path as a browser.
+    const visibleRects = vi
+      .spyOn(HTMLElement.prototype, 'getClientRects')
+      .mockReturnValue([{}] as unknown as DOMRectList);
+    const compiled = fixture.nativeElement as HTMLElement;
+    const opener = compiled.querySelector('#open-custom-cation-btn') as HTMLButtonElement;
+    try {
+      opener.focus();
+      expect(document.activeElement).toBe(opener);
+
+      app.openCustomCationModal();
+      fixture.detectChanges();
+      await fixture.whenStable();
+      fixture.detectChanges();
+
+      const dialog = compiled.querySelector('#customCationDialog') as HTMLElement;
+      expect(dialog).not.toBeNull();
+      expect(dialog.getAttribute('aria-modal')).toBe('true');
+      const anchors = dialog.parentElement?.querySelectorAll('.cdk-focus-trap-anchor');
+      expect(anchors).toHaveLength(2);
+      expect(dialog.contains(document.activeElement)).toBe(true);
+
+      // Focusing either boundary anchor must cycle keyboard focus back inside.
+      (anchors?.[0] as HTMLElement).focus();
+      expect(dialog.contains(document.activeElement)).toBe(true);
+      (anchors?.[1] as HTMLElement).focus();
+      expect(dialog.contains(document.activeElement)).toBe(true);
+
+      app.closeModal();
+      fixture.detectChanges();
+      await fixture.whenStable();
+      expect(document.activeElement).toBe(opener);
+    } finally {
+      visibleRects.mockRestore();
+    }
+  });
+
+  it('announces filtered catalogue and selected matrix counts for both ion lists', () => {
+    const fixture = TestBed.createComponent(App);
+    const app = fixture.componentInstance;
+    app.clearAll();
+    fixture.detectChanges();
+
+    const compiled = fixture.nativeElement as HTMLElement;
+    expect(compiled.querySelector('#cation-search-status')?.getAttribute('aria-live')).toBe('polite');
+    expect(compiled.querySelector('#anion-search-status')?.getAttribute('aria-live')).toBe('polite');
+
+    app.cationSearch.set('B³⁺');
+    app.anionSearch.set('SO4');
+    fixture.detectChanges();
+
+    expect(compiled.querySelector('#cation-search-status')?.textContent).toContain('Найдено матричных катионов: 0.');
+    expect(compiled.querySelector('#cation-search-status')?.textContent).toContain('Найдено справочных записей:');
+    expect(compiled.querySelector('#anion-search-status')?.textContent).toContain('Найдено анионов: 2.');
+
+    app.addCationById('Ba2');
+    app.addAnionById('SO4');
+    fixture.detectChanges();
+    expect(compiled.querySelector('#cation-search-status')?.textContent).toContain('Выбрано катионов для матрицы: 1.');
+    expect(compiled.querySelector('#anion-search-status')?.textContent).toContain('Выбрано анионов для матрицы: 1.');
   });
 
   it('supports simultaneous Fe2+ and Fe3+ and independent removal', () => {
@@ -179,7 +449,7 @@ describe('App Component — Interactive Solubility Constructor', () => {
     expect(compiled.querySelector('.activity-intervals')).toBeNull();
   });
 
-  it('creates a custom ion and recalculates solubility via global thresholds', () => {
+  it('keeps qualitative solubility status independent of display thresholds and creates custom ions', () => {
     const fixture = TestBed.createComponent(App);
     const app = fixture.componentInstance;
     app.clearAll();
@@ -190,10 +460,11 @@ describe('App Component — Interactive Solubility Constructor', () => {
     const compiled = fixture.nativeElement as HTMLElement;
     expect(compiled.querySelector('.cell-mark')?.textContent?.trim()).toBe('М');
 
-    // Lower soluble threshold to 0.45 -> CaSO4 (0.5) turns P
+    // Display thresholds must not rewrite the qualitative chemistry classification.
     app.onSolubleThresholdInput({ target: { value: '0.45' } } as unknown as Event);
     fixture.detectChanges();
-    expect(compiled.querySelector('.cell-mark')?.textContent?.trim()).toBe('Р');
+    expect(app.thresholds().soluble).toBe(0.45);
+    expect(compiled.querySelector('.cell-mark')?.textContent?.trim()).toBe('М');
 
     // Create custom cation VO2+ via dedicated cation modal (no ambiguous kind dropdown)
     app.openCustomCationModal();
@@ -765,8 +1036,203 @@ describe('App Component — Interactive Solubility Constructor', () => {
     expect(pyroIds).toContain('P2O7');
 
     app.cationSearch.set('железо +6');
-    const fe6Ids = app.groupedCations().flatMap((g) => g.items.map((c) => c.id));
-    expect(fe6Ids).toContain('Fe6');
+    const matrixCationIds = app.groupedCations().flatMap((g) => g.items.map((c) => c.id));
+    const formalOxidationStateIds = app.filteredFormalOxidationStates().map((state) => state.id);
+    expect(matrixCationIds).not.toContain('Fe6');
+    expect(formalOxidationStateIds).toContain('Fe6');
+  });
+
+  it('finds matrix iron cations by compact ASCII and Unicode charge notation', () => {
+    const fixture = TestBed.createComponent(App);
+    const app = fixture.componentInstance;
+
+    for (const query of ['Fe3+', 'Fe³⁺', 'Fe 3+']) {
+      app.cationSearch.set(query);
+      const ids = app.groupedCations().flatMap((group) => group.items.map((cation) => cation.id));
+      expect(ids, query).toContain('Fe3');
+    }
+
+    app.cationSearch.set('Fe2+');
+    expect(app.groupedCations().flatMap((group) => group.items.map((cation) => cation.id))).toContain('Fe2');
+  });
+
+  it('surfaces searchable solid, neutral and hydrate reference records with safe source links', () => {
+    const fixture = TestBed.createComponent(App);
+    const app = fixture.componentInstance;
+    fixture.detectChanges();
+    const compiled = fixture.nativeElement as HTMLElement;
+    (compiled.querySelector('.reference-area-summary') as HTMLElement).click();
+    compiled.querySelector('.reference-area')?.dispatchEvent(new Event('toggle'));
+    fixture.detectChanges();
+
+    app.cationSearch.set('PH3');
+    fixture.detectChanges();
+    expect(app.filteredNeutralCompoundSpecies().map((species) => species.id)).toContain('PH3');
+    expect(compiled.querySelector('#compound-reference-heading')?.textContent).toContain('Справочник');
+    const ph3Card = Array.from(compiled.querySelectorAll('[aria-labelledby="compound-reference-heading"] .cation-reference-card'))
+      .find((card) => card.querySelector('strong')?.textContent?.includes('PH3 — Фосфин'));
+    expect(ph3Card?.textContent).toContain('PH3 — Фосфин');
+
+    app.cationSearch.set('Al4C3');
+    fixture.detectChanges();
+    expect(app.filteredSolidCompoundSpecies().map((species) => species.id)).toContain('Al4C3');
+    expect(compiled.querySelector('[aria-labelledby="compound-reference-heading"] .cation-reference-card strong')?.textContent).toContain('Al4C3');
+
+    app.cationSearch.set('мирабилит');
+    fixture.detectChanges();
+    expect(app.filteredSolidPhaseReferences().map((phase) => phase.id)).toContain('mirabilite');
+    const mirabiliteCard = Array.from(compiled.querySelectorAll('[aria-labelledby="compound-reference-heading"] .cation-reference-card'))
+      .find((card) => card.querySelector('strong')?.textContent?.includes('Мирабилит'));
+    expect(mirabiliteCard?.textContent).toContain('Мирабилит');
+
+    app.cationSearch.set('ангидрит');
+    fixture.detectChanges();
+    expect(app.filteredSolidPhaseReferences().map((phase) => phase.id)).toContain('anhydrite');
+    const sourceLinks = compiled.querySelectorAll('[aria-labelledby="compound-reference-heading"] .cation-reference-card a');
+    expect(sourceLinks.length).toBeGreaterThan(0);
+    for (const link of sourceLinks) {
+      expect(link.getAttribute('target')).toBe('_blank');
+      expect(link.getAttribute('rel')).toContain('noopener');
+      expect(link.getAttribute('rel')).toContain('noreferrer');
+      expect(link.getAttribute('href')).toMatch(/^https:\/\//);
+    }
+  });
+
+  it('surfaces trivial names and form-specific colour references in the lazy reference area', () => {
+    const fixture = TestBed.createComponent(App);
+    const app = fixture.componentInstance;
+    fixture.detectChanges();
+    const compiled = fixture.nativeElement as HTMLElement;
+    const copperSulfateCell = app.matrixRows()
+      .flatMap((row) => row.cells)
+      .find((cell) => cell.cation.id === 'Cu2' && cell.anion.id === 'SO4');
+    expect(copperSulfateCell?.solubility.solutionColor).toBe('#55A3D2');
+    const copperSulfateButton = Array.from(compiled.querySelectorAll('.cell-trigger'))
+      .find((button) => button.getAttribute('title')?.includes('Водный раствор сульфата меди(II)'));
+    expect(copperSulfateButton?.querySelector('.cell-solution-color-dot')).not.toBeNull();
+    const referenceArea = compiled.querySelector('.reference-area');
+    (referenceArea?.querySelector('summary') as HTMLElement).click();
+    referenceArea?.dispatchEvent(new Event('toggle'));
+    fixture.detectChanges();
+
+    app.cationSearch.set('медный купорос');
+    fixture.detectChanges();
+    expect(app.filteredTrivialNameReferences().some((entry) => entry.id === 'Cu2|SO4')).toBe(true);
+    expect(app.filteredAppearanceReferences().some((entry) => entry.id === 'copper-sulfate-pentahydrate')).toBe(true);
+    expect(compiled.querySelector('#trivial-name-reference-heading')?.textContent).toContain('названия');
+    expect(compiled.querySelector('#appearance-reference-heading')?.textContent).toContain('Окраска');
+    expect(compiled.querySelector('#appearance-reference-heading')?.parentElement?.textContent).toContain('Ярко-синие кристаллы');
+
+    app.cationSearch.set('CuSO4');
+    fixture.detectChanges();
+    expect(app.filteredAppearanceReferences().some((entry) => entry.id === 'copper-sulfate-anhydrous')).toBe(true);
+    expect(app.filteredAppearanceReferences().some((entry) => entry.id === 'copper-sulfate-pentahydrate')).toBe(true);
+    expect(app.filteredAppearanceReferences().some((entry) => entry.id === 'copper-ii-aqueous')).toBe(true);
+    const appearanceLinks = compiled.querySelectorAll('#appearance-reference-heading ~ .cation-reference-card a');
+    expect(appearanceLinks.length).toBeGreaterThan(0);
+    for (const link of appearanceLinks) {
+      expect(link.getAttribute('target')).toBe('_blank');
+      expect(link.getAttribute('rel')).toContain('noopener');
+      expect(link.getAttribute('href')).toMatch(/^https:\/\//);
+    }
+  });
+
+  it('labels legend sliders as visual proportions and changes only the legend, not chemistry', () => {
+    const fixture = TestBed.createComponent(App);
+    const app = fixture.componentInstance;
+    fixture.detectChanges();
+    const compiled = fixture.nativeElement as HTMLElement;
+    const statusesBefore = app.matrixRows().map((row) => row.cells.map((cell) => cell.solubility.status));
+
+    expect(compiled.querySelector('#thresholds-heading')?.textContent).toContain('Доли легенды');
+    expect(compiled.querySelector('#legend-proportions-help')?.textContent).toContain('не изменяют химическую классификацию');
+    const insolubleSlider = compiled.querySelector('#threshold-insoluble') as HTMLInputElement;
+    const solubleSlider = compiled.querySelector('#threshold-soluble') as HTMLInputElement;
+    expect(insolubleSlider.getAttribute('aria-label')).toContain('не влияет на химическую классификацию');
+    expect(insolubleSlider.getAttribute('aria-describedby')).toBe('legend-proportions-help');
+    expect(solubleSlider.getAttribute('aria-label')).toContain('не влияет на химическую классификацию');
+    expect(compiled.querySelector('#threshold-insoluble-btn')?.getAttribute('title')).toContain('не влияет');
+
+    insolubleSlider.value = '0.40';
+    insolubleSlider.dispatchEvent(new Event('input', { bubbles: true }));
+    fixture.detectChanges();
+
+    expect(app.thresholds().insoluble).toBe(0.4);
+    expect(compiled.querySelector('.threshold-track .threshold-seg')?.getAttribute('style')).toContain('40%');
+    expect(app.matrixRows().map((row) => row.cells.map((cell) => cell.solubility.status))).toEqual(statusesBefore);
+  });
+
+  it('renders special cation references separately and searches combined element/oxidation-state notation', () => {
+    const fixture = TestBed.createComponent(App);
+    const app = fixture.componentInstance;
+    app.clearAll();
+    fixture.detectChanges();
+
+    const compiled = fixture.nativeElement as HTMLElement;
+    (compiled.querySelector('.reference-area-summary') as HTMLElement).click();
+    compiled.querySelector('.reference-area')?.dispatchEvent(new Event('toggle'));
+    fixture.detectChanges();
+    const referenceSection = compiled.querySelector('.cation-reference-section');
+    expect(referenceSection).not.toBeNull();
+    expect(referenceSection?.textContent).toContain('[B(DMAP)4]3+');
+    expect(referenceSection?.textContent).toContain('[Mes3Si]+');
+    expect(referenceSection?.textContent).toContain('Оксоний');
+    expect(referenceSection?.textContent).toContain('Мышьяк(III)');
+    expect(referenceSection?.textContent).toContain('Сурьма(III)');
+    expect(referenceSection?.textContent).toContain('Железо(VI)');
+    expect(referenceSection?.textContent).toContain('PH₄⁺');
+
+    const matrixCationIds = app.allCations().map((cation) => cation.id);
+    expect(matrixCationIds).not.toContain('Boronium_DMAP4_3');
+    expect(matrixCationIds).not.toContain('Silylium_Mes3_1');
+    expect(matrixCationIds).not.toContain('Oxonium_H3O_1');
+    expect(matrixCationIds).not.toContain('As3');
+    expect(matrixCationIds).not.toContain('Sb3');
+    expect(matrixCationIds).not.toContain('Fe6');
+
+    app.addCationById('Boronium_DMAP4_3');
+    app.addCationById('Silylium_Mes3_1');
+    app.addCationById('Oxonium_H3O_1');
+    app.addCationById('As3');
+    app.addCationById('Sb3');
+    app.addCationById('Fe6');
+    expect(app.selectedCationIds()).toEqual([]);
+
+    app.cationSearch.set('железо +6');
+    fixture.detectChanges();
+    expect(app.filteredFormalOxidationStates().map((state) => state.id)).toEqual(['Fe6']);
+    expect(compiled.querySelector('.cation-reference-section')?.textContent).toContain('Железо(VI)');
+
+    app.cationSearch.set('мышьяк +3');
+    fixture.detectChanges();
+    expect(app.filteredFormalOxidationStates().map((state) => state.id)).toEqual(['As3']);
+
+    app.cationSearch.set('сурьма +3');
+    fixture.detectChanges();
+    expect(app.filteredFormalOxidationStates().map((state) => state.id)).toEqual(['Sb3']);
+
+    app.cationSearch.set('B³⁺');
+    fixture.detectChanges();
+    expect(app.filteredSpecialCationSpecies().map((species) => species.id)).toEqual(['Boronium_DMAP4_3']);
+
+    app.cationSearch.set('Si⁴⁺');
+    fixture.detectChanges();
+    expect(app.filteredSpecialCationSpecies().map((species) => species.id)).toEqual(['Silylium_Mes3_1']);
+
+    app.cationSearch.set('PH₄⁺');
+    fixture.detectChanges();
+    expect(app.showPhosphoniumReference()).toBe(true);
+    expect(app.filteredSpecialCationSpecies()).toEqual([]);
+
+    app.cationSearch.set('');
+    fixture.detectChanges();
+    const sourceLinks = compiled.querySelectorAll('.cation-reference-section a');
+    expect(sourceLinks.length).toBeGreaterThanOrEqual(7);
+    for (const link of sourceLinks) {
+      expect((link as HTMLAnchorElement).target).toBe('_blank');
+      expect((link as HTMLAnchorElement).rel).toContain('noopener');
+      expect((link as HTMLAnchorElement).textContent).toContain('открывается в новой вкладке');
+    }
   });
 
   it('adjusts table font size via #table-font-size-select and keeps status colors in contrast mode when color flags are on', () => {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createDefaultConfig, sanitizePersistedConfig, validateCustomIon, type PersistedConfig } from './chemistry';
+import { createDefaultConfig, PERSISTED_ANION_IDS, sanitizePersistedConfig, validateCustomIon, type PersistedConfig } from './chemistry';
 import {
   buildSafeExportFilename,
   decodeShareCode,
@@ -311,8 +311,8 @@ describe('Share Code Codec — compact S2 base36 + legacy SOL1', () => {
     const emptyCfg = { ...def, metals: [], anions: [], activity: [] };
     const fullVitalCfg = {
       ...def,
-      metals: ['H1', 'Li1', 'Fe3', 'Cu2', 'UO2', 'Fe6'],
-      anions: ['OH1', 'Cl1', 'SO4', 'S2O8', 'BrO4', 'IO6', 'P3O10', 'O2', 'FeO4'],
+      metals: ['H1', 'Li1', 'Fe3', 'Cu2', 'UO2', 'Fe6', 'PH4'],
+      anions: ['OH1', 'Cl1', 'SO4', 'S2O8', 'BrO4', 'IO6', 'P3O10', 'O2', 'FeO4', 'C4_methanide', 'IO2', 'HC2O4', 'NCO'],
       activity: ['Li', 'Na', 'H', 'Cu', 'Au'],
       threshold: { insoluble: 0.12, soluble: 0.84 },
       theme: 'dark' as const,
@@ -359,8 +359,9 @@ describe('Share Code Codec — compact S2 base36 + legacy SOL1', () => {
       showFormulas: false,
     };
     const restored = decodeVitalDataKey(docxName, hostCfg);
-    expect(restored.metals).toEqual(['H1', 'Li1', 'Fe3', 'Cu2', 'UO2', 'Fe6']);
-    expect(restored.anions).toEqual(['OH1', 'Cl1', 'SO4', 'S2O8', 'BrO4', 'IO6', 'P3O10', 'O2', 'FeO4']);
+    expect(restored.metals).toEqual(['H1', 'Li1', 'Fe3', 'Cu2', 'UO2', 'Fe6', 'PH4']);
+    expect(restored.anions).toEqual(['OH1', 'Cl1', 'SO4', 'S2O8', 'BrO4', 'IO6', 'P3O10', 'O2', 'FeO4', 'C4_methanide', 'IO2', 'HC2O4', 'NCO']);
+    expect(PERSISTED_ANION_IDS).toHaveLength(72);
     expect(restored.activity).toEqual(['Li', 'Na', 'H', 'Cu', 'Au']);
     expect(restored.threshold).toEqual({ insoluble: 0.12, soluble: 0.84 });
     // Visual / UI properties MUST NOT be overwritten
@@ -374,6 +375,17 @@ describe('Share Code Codec — compact S2 base36 + legacy SOL1', () => {
     // Corrupted vital key fails CRC-16 check
     const flippedChar = kFull[0] === 'A' ? 'B' : 'A';
     expect(() => decodeVitalDataKey(`${flippedChar}${kFull.slice(1)}`, hostCfg)).toThrow();
+  });
+
+  it('decodes an original v2 key with the frozen cation index for formal Fe(VI)', () => {
+    // Golden key produced from the pre-refactor v2 catalogs: Fe6 occupied bit 56.
+    // It must survive removal from CATIONS without shifting to a different cation.
+    const originalV2Key = '0TXJ2S3UGC2JCJ3QHHV7FMA6V5TPH1SX1WZ7QU';
+    const restored = decodeVitalDataKey(originalV2Key, createDefaultConfig());
+
+    expect(restored.metals).toEqual(['Fe6']);
+    expect(restored.anions).toEqual([]);
+    expect(restored.activity).toEqual([]);
   });
 
   it('remains backwards-compatible with legacy 29-char v1 vital keys', () => {
