@@ -61,6 +61,112 @@ describe('App Component — Interactive Solubility Constructor', () => {
     expect(Array.from(compiled.querySelectorAll('#cation-select option')).some((option) => (option as HTMLOptionElement).value === 'PH4')).toBe(false);
   });
 
+  it('renders both FIPI table presets with the new 2027 table active by default', () => {
+    const fixture = TestBed.createComponent(App);
+    const app = fixture.componentInstance;
+    fixture.detectChanges();
+    const compiled = fixture.nativeElement as HTMLElement;
+
+    const tableButtons = Array.from(
+      compiled.querySelectorAll('.header-tables-scroll .header-table-action-btn'),
+    ) as HTMLButtonElement[];
+    const labels = tableButtons.map((button) => (button.querySelector('span')?.textContent ?? '').trim());
+    expect(labels.some((label) => label === 'ФИПИ')).toBe(true);
+    expect(labels.some((label) => label === 'ФИПИ (новая)')).toBe(true);
+
+    // Default preset is the new 2027 table.
+    expect(app.activeFipiPreset()).toBe('fipi-new');
+    expect(app.isFipiPresetActive()).toBe(true);
+    expect(app.isLegacyFipiPresetActive()).toBe(false);
+
+    const newButton = tableButtons.find((button) => button.textContent?.includes('ФИПИ (новая)'));
+    const legacyButton = tableButtons.find(
+      (button) => (button.querySelector('span')?.textContent ?? '').trim() === 'ФИПИ',
+    );
+    expect(newButton?.classList.contains('active')).toBe(true);
+    expect(legacyButton?.classList.contains('active')).toBe(false);
+
+    // Legacy preset flips to the previous edition and marks its own button active.
+    app.applyLegacyFipiPreset();
+    fixture.detectChanges();
+    expect(app.activeFipiPreset()).toBe('fipi-legacy');
+    expect(app.isLegacyFipiPresetActive()).toBe(true);
+    expect(app.isFipiPresetActive()).toBe(true);
+    const tableButtonsAfter = Array.from(
+      compiled.querySelectorAll('.header-tables-scroll .header-table-action-btn'),
+    ) as HTMLButtonElement[];
+    const legacyButtonAfter = tableButtonsAfter.find(
+      (button) => (button.querySelector('span')?.textContent ?? '').trim() === 'ФИПИ',
+    );
+    const newButtonAfter = tableButtonsAfter.find((button) => button.textContent?.includes('ФИПИ (новая)'));
+    expect(legacyButtonAfter?.classList.contains('active')).toBe(true);
+    expect(newButtonAfter?.classList.contains('active')).toBe(false);
+
+    // Legacy cells resolve from the old printed matrix: e.g. HCO3- x Cu2+ was 'U' in the
+    // pre-2027 edition and is 'P' in the 2027 one.
+    const matrixMark = (cationId: string, anionId: string): string => {
+      const cell = app
+        .matrixRows()
+        .find((row) => row.anion.id === anionId)
+        ?.cells.find((item) => item.cation.id === cationId);
+      return cell?.solubility.status ?? '';
+    };
+    app.applyLegacyFipiPreset();
+    expect(matrixMark('Cu2', 'HCO3')).toBe('U');
+    expect(matrixMark('Na1', 'NO3')).toBe('P');
+    expect(matrixMark('Cu2', 'CO3')).toBe('N');
+    app.applyFipiPreset();
+    expect(matrixMark('Cu2', 'HCO3')).toBe('R');
+    expect(matrixMark('Na1', 'NO3')).toBe('P');
+    expect(matrixMark('Cu2', 'CO3')).toBe('R');
+  });
+
+  it('omits the unknown (?) legend entry when the new FIPI table has no unknown cells', () => {
+    const fixture = TestBed.createComponent(App);
+    const app = fixture.componentInstance;
+    fixture.detectChanges();
+    const compiled = fixture.nativeElement as HTMLElement;
+
+    // New FIPI 2027 table: every cell is a printed status, so the "?" legend entry is hidden.
+    expect(app.hasUnknownCells()).toBe(false);
+    const newLegend = compiled.querySelector('.legend-bar')?.textContent ?? '';
+    expect(newLegend).not.toContain('нет достоверных сведений');
+    expect(compiled.querySelector('.legend-bar .legend-box.status-u')).toBeNull();
+
+    // The legacy FIPI table still has 'U' cells, so its legend shows the entry.
+    app.applyLegacyFipiPreset();
+    fixture.detectChanges();
+    expect(app.hasUnknownCells()).toBe(true);
+    const legacyLegend = compiled.querySelector('.legend-bar')?.textContent ?? '';
+    expect(legacyLegend).toContain('нет достоверных сведений');
+    expect(compiled.querySelector('.legend-bar .legend-box.status-u')).not.toBeNull();
+
+    // Contrast theme hides it too when the new table is active and no unknown cells exist.
+    app.applyFipiPreset();
+    app.setTheme('contrast');
+    fixture.detectChanges();
+    expect(compiled.querySelector('.legend-contrast-grid')?.textContent ?? '').not.toContain('нет достоверных сведений');
+    expect(compiled.querySelector('.legend-contrast-grid .legend-box.status-u')).toBeNull();
+
+    // Adding a custom ion with unverified pairings brings a '?' cell back into the legend.
+    app.addCationById('PH4');
+    fixture.detectChanges();
+    expect(app.hasUnknownCells()).toBe(true);
+    expect(compiled.querySelector('.legend-contrast-grid .legend-box.status-u')).not.toBeNull();
+  });
+
+  it('restores the new FIPI table as the default after reset', () => {
+    const fixture = TestBed.createComponent(App);
+    const app = fixture.componentInstance;
+    fixture.detectChanges();
+
+    app.applyLegacyFipiPreset();
+    expect(app.activeFipiPreset()).toBe('fipi-legacy');
+    app.confirmResetAll();
+    expect(app.activeFipiPreset()).toBe('fipi-new');
+    expect(app.isLegacyFipiPresetActive()).toBe(false);
+  });
+
   it('delegates target blank links to the Electron bridge and leaves other clicks alone', () => {
     const fixture = TestBed.createComponent(App);
     fixture.detectChanges();

@@ -475,7 +475,11 @@ body {
 }
 
 .reference-area {
-  margin: 0 24px 24px;
+  margin: 14px 22px 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  overflow: hidden;
 }
 
 .reference-area-summary {
@@ -484,8 +488,6 @@ body {
   flex-wrap: wrap;
   gap: 4px 12px;
   padding: 12px 14px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
   background: var(--panel);
   color: var(--ink);
   cursor: pointer;
@@ -497,12 +499,14 @@ body {
 }
 
 .reference-area[open] .reference-area-summary {
-  border-radius: 8px 8px 0 0;
+  border-bottom: 1px solid var(--line);
 }
 
 .reference-area-content {
   display: grid;
   gap: 0;
+  padding: 6px 14px 14px;
+  background: var(--panel);
 }
 
 /* Constructor Rail */
@@ -839,11 +843,11 @@ body {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  margin-block: 14px;
+  margin-block: 10px 0;
   padding: 12px;
   border: 1px solid var(--line);
   border-radius: 8px;
-  background: var(--panel);
+  background: var(--soft);
 }
 
 .inspector-context {
@@ -2246,6 +2250,10 @@ mat-icon.empty-icon {
     padding: 10px 0 18px;
   }
 
+  .reference-area {
+    margin: 12px 10px 0;
+  }
+
   .sheet-header {
     padding-inline: 10px;
     margin-bottom: 10px;
@@ -2279,10 +2287,6 @@ mat-icon.empty-icon {
 
   .workspace-grid {
     grid-template-columns: 1fr;
-  }
-
-  .reference-area {
-    margin: 0 12px 18px;
   }
 
   .constructor-rail {
@@ -2590,8 +2594,15 @@ mat-icon.empty-icon {
   border-radius: calc(3px * var(--ui-radius-num, 8) / 8);
 }
 
-.toast-banner {
+.toast-banner,
+.reference-area,
+.cation-reference-section {
   border-radius: calc(8px * var(--ui-radius-num, 8) / 8);
+}
+
+.cation-reference-card,
+.appearance-reference-swatch {
+  border-radius: calc(6px * var(--ui-radius-num, 8) / 8);
 }
 
 .modal-card {

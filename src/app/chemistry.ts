@@ -691,6 +691,48 @@ export const FIPI_ANION_IDS: readonly string[] = [
   'SiO3', 'MnO4', 'Cr2O7', 'CrO4', 'ClO3', 'ClO4',
 ];
 
+/**
+ * Legacy FIPI 20x25 table (the edition printed before the 2027 demo, as it existed
+ * in the product up to the 2027 replacement). It is retained as the separate
+ * "ФИПИ" preset alongside the current "ФИПИ (новая)" preset; the newer table is
+ * the default. The legacy grid is the same 20 cations x 25 anions, with its
+ * earlier printed statuses (including the 'U' cells the 2027 edition filled in).
+ */
+export const LEGACY_FIPI_MATRIX_ROWS: readonly (readonly [string, string])[] = [
+  ['OH1', 'WPPPPPMNMNNNNNNRRNNN'],
+  ['F1', 'PMPPPMNNNMNNNPPPRNPP'],
+  ['Cl1', 'PPPPPPPPPPPPPPPNPMPP'],
+  ['Br1', 'PPPPPPPPPPPPPPPNMMPP'],
+  ['I1', 'PPPPPPPPPPUPUPPNNNMU'],
+  ['S2', 'PPPPPRRRRRRNRNNNNNNN'],
+  ['HS1', 'PPPPPPPPPUUUUUUUUUUU'],
+  ['SO3', 'PPPPPNNMNURNUUMNNNUU'],
+  ['HSO3', 'PUPPPPPPPUUUUUUUUUUU'],
+  ['SO4', 'PPPPPNMPNPPPPPPMRNPP'],
+  ['HSO4', 'PPPPPUUURUUUUUUUUNUU'],
+  ['NO3', 'PPPPPPPPPPPPPPPPPPPR'],
+  ['NO2', 'PPPPPPPPPUUUUUUMUUUU'],
+  ['PO4', 'PNPPRNNNNNNNNNNNNNNN'],
+  ['HPO4', 'PUPPPNNMNUUNUNUUUMNU'],
+  ['H2PO4', 'PPPPPPPPPUUPUPPPURUU'],
+  ['CO3', 'PPPPPNNNNRUNRNNNNNUN'],
+  ['HCO3', 'PPPPPPPPPUUPUUUUUPUU'],
+  ['CH3COO', 'PPPPPPRPPRPPRPPPPPRP'],
+  ['SiO3', 'NNPPUNNNNUUNUNNUUNUU'],
+  ['MnO4', 'PPPPPPPPPPUUUUPUUUUU'],
+  ['Cr2O7', 'PPPPPMPUNUUUPUUNNMUP'],
+  ['CrO4', 'PPPPPNPPNUUUNNNNNNNN'],
+  ['ClO3', 'PPPPPPPPPPPPUUPPPPUP'],
+  ['ClO4', 'PPPPPPPPPPPPPPPPPPUP'],
+];
+
+export const FIPI_PRESET_IDS = {
+  legacy: 'fipi-legacy',
+  new: 'fipi-new',
+} as const;
+
+export type FipiPresetId = (typeof FIPI_PRESET_IDS)[keyof typeof FIPI_PRESET_IDS];
+
 export const OXIDATION_PRESET_CATION_IDS: readonly string[] = [
   'H1', 'Na1', 'K1', 'Ca2', 'Al3', 'Cr2', 'Cr3', 'Fe2', 'Fe3', 'Cu1', 'Cu2', 'Sn2', 'Sn4', 'Pb2', 'Pb4', 'Ag1',
 ];
@@ -952,7 +994,11 @@ export function buildActivityIntervalLanes(
   return lanes;
 }
 
-// Official FIPI 2027 solubility matrix verified directly against the FIPI reference sheet.
+// Official FIPI 2027 solubility matrix verified directly against the FIPI reference sheet
+// and independently cross-checked against Alice AI's transcription of the image
+// (FIPI demo PDF 2027, page 3): 499/499 transcribed cells match the PDF, the single
+// H+ x OH- cell is a vector dash in the PDF and is represented as the blank W cell.
+// Official marks: Р/P -> P; М/M -> M; Н/H -> N; dash -> R; blank H+ x OH- -> W.
 const FIPI_MATRIX_ROWS: readonly (readonly [string, string])[] = [
   ['OH1', 'WPPPPPMNMNNNNNNRRNNN'],
   ['F1', 'PMPPPMNNNMNNNPPPRNPP'],
@@ -995,6 +1041,37 @@ const FIPI_MATRIX: Readonly<Record<string, SolubilityStatus>> = (() => {
   }
   return map;
 })();
+
+const LEGACY_FIPI_MATRIX: Readonly<Record<string, SolubilityStatus>> = (() => {
+  const map: Record<string, SolubilityStatus> = {};
+  for (const [anionId, row] of LEGACY_FIPI_MATRIX_ROWS) {
+    FIPI_CATION_IDS.forEach((cationId, index) => {
+      const ch = row[index] ?? '?';
+      const status: SolubilityStatus =
+        ch === 'W' || ch === 'P' || ch === 'M' || ch === 'N' || ch === 'R' || ch === 'U'
+          ? ch
+          : 'U';
+      map[`${cationId}|${anionId}`] = status;
+    });
+  }
+  return map;
+})();
+
+/**
+ * Provenance of the official FIPI 2027 20x25 solubility matrix embedded in this product.
+ * The matrix was extracted from the official FIPI 2027 demo archive
+ * (https://doc.fipi.ru/ege/demoversii-specifikacii-kodifikatory/2027/hi_11_2027.zip,
+ * demo PDF p. 3) and independently cross-checked against an AI transcription of that
+ * same page (Alice AI, image attached as a file). All 499 transcribed cells matched
+ * the PDF; the remaining H+ x OH- cell is a vector dash and is encoded as the blank W cell.
+ */
+export const FIPI_2027_MATRIX_PROVENANCE = {
+  source: 'ФИПИ. Демонстрационный вариант ЕГЭ 2027 по химии, с. 3',
+  archiveUrl: 'https://doc.fipi.ru/ege/demoversii-specifikacii-kodifikatory/2027/hi_11_2027.zip',
+  pageUrl: 'https://fipi.ru/ege/demoversii-specifikacii-kodifikatory',
+  crossCheck: 'Alice AI transcription of the FIPI 2027 page 3 image (file attachment): 499/499 cells match the PDF; H+ x OH- rendered as blank (W).',
+  cells: FIPI_CATION_IDS.length * FIPI_ANION_IDS.length,
+} as const;
 
 // Verified supplementary entries for cations/anions outside the 20x25 FIPI grid.
 // Never guess unknown entries — unverified pairs remain 'U'.
@@ -2627,6 +2704,7 @@ export function resolveSolubility(
   anion: Anion | null | undefined,
   thresholds: SolubilityThresholds = DEFAULT_THRESHOLDS,
   override?: CellOverride | null,
+  options?: { readonly legacyFipi?: boolean },
 ): SolubilityResolution {
   if (!cation || !anion) {
     const meta = STATUS_META.U;
@@ -2740,9 +2818,13 @@ export function resolveSolubility(
     };
   };
 
-  const fipiStatus = FIPI_MATRIX[key];
+  const fipiStatus = options?.legacyFipi ? LEGACY_FIPI_MATRIX[key] : FIPI_MATRIX[key];
   if (fipiStatus) {
-    return buildResult(fipiStatus, STATUS_META[fipiStatus].description, 'Официальная таблица ФИПИ');
+    return buildResult(
+      fipiStatus,
+      STATUS_META[fipiStatus].description,
+      options?.legacyFipi ? 'Таблица ФИПИ (предыдущая редакция)' : 'Официальная таблица ФИПИ',
+    );
   }
 
   const exception = SOLUBILITY_EXCEPTIONS[key];

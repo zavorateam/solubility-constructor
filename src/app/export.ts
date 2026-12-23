@@ -66,6 +66,11 @@ export interface TrivialReferenceEntry {
   readonly isCustom: boolean;
 }
 
+/** True when any exported cell has the unknown ('U') status. */
+export function hasUnknownCells(input: ExportSheetInput): boolean {
+  return input.rows.some((row) => row.cells.some((cell) => cell.solubility.status === 'U'));
+}
+
 export function collectTrivialReferenceEntries(input: ExportSheetInput): readonly TrivialReferenceEntry[] {
   const seen = new Set<string>();
   const entries: TrivialReferenceEntry[] = [];
@@ -546,11 +551,13 @@ export function buildDocxBytes(input: ExportSheetInput): Uint8Array {
 
   if (input.cations.length > 0) {
     const tabPos = Math.round(usable * 0.44);
-    const legendLines: readonly (readonly [string, string])[] = [
+    const legendLines: (readonly [string, string])[] = [
       ['«Р» – растворяется (> 1 г на 100 г H₂O);', '«М» – мало растворяется (от 0,1 г до 1 г на 100 г H₂O)'],
       ['«Н» – не растворяется (меньше 0,01 г на 1000 г воды);', '«–» – в водной среде разлагается'],
-      ['«?» – нет достоверных сведений о существовании соединений', ''],
     ];
+    if (hasUnknownCells(input)) {
+      legendLines.push(['«?» – нет достоверных сведений о существовании соединений', '']);
+    }
 
     const legendParagraphs = legendLines
       .map(([leftText, rightText]) => {
@@ -1169,11 +1176,13 @@ export function renderSheetCanvas(input: ExportSheetInput): HTMLCanvasElement {
   ctx.fillRect(x0, y, tableW, legendH);
   const legendLeft = x0 + 8 * scale;
   const legendRight = x0 + tableW * 0.44;
-  const legendLines: readonly (readonly [string, string])[] = [
+  const legendLines: (readonly [string, string])[] = [
     ['«Р» – растворяется (> 1 г на 100 г H₂O);', '«М» – мало растворяется (от 0,1 г до 1 г на 100 г H₂O)'],
     ['«Н» – не растворяется (меньше 0,01 г на 1000 г воды);', '«–» – в водной среде разлагается'],
-    ['«?» – нет достоверных сведений о существовании соединений', ''],
   ];
+  if (hasUnknownCells(input)) {
+    legendLines.push(['«?» – нет достоверных сведений о существовании соединений', '']);
+  }
   const legendPt = 8.4 * compactFactor * Math.min(1.22, fontScale);
   legendLines.forEach(([leftTxt, rightTxt], i) => {
     const yy = y + (legendH * (0.23 + i * 0.275));
@@ -1536,7 +1545,9 @@ export function buildCsvContent(input: ExportSheetInput): string {
   lines.push(csvRow(['М', 'малорастворимо (0,1–1 г на 100 г H₂O)']));
   lines.push(csvRow(['Н', 'нерастворимо (< 0,01 г на 1000 г H₂O)']));
   lines.push(csvRow(['—', 'в водной среде разлагается']));
-  lines.push(csvRow(['?', 'нет достоверных сведений о существовании соединения']));
+  if (hasUnknownCells(input)) {
+    lines.push(csvRow(['?', 'нет достоверных сведений о существовании соединения']));
+  }
 
   if (input.showActivitySeries && input.activitySeries.length > 0) {
     lines.push('');

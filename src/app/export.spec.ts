@@ -208,3 +208,41 @@ describe('Export Builders — Word (.docx), PDF (.pdf) & CSV (.csv)', () => {
     expect(contrastDocx).toContain('<w:b/>');
   });
 });
+
+  it('omits the unknown (?) legend line from Word, PDF and CSV when no cell is unknown', () => {
+    const base = buildSampleExportInput();
+    // Sample cells (H+, Na+, Ag+ × OH-, Cl-) are all known statuses, so no '?' entry.
+    const docxPlain = new TextDecoder().decode(buildDocxBytes(base)).replace(/<[^>]+>/g, '');
+    expect(docxPlain).not.toContain('«?» – нет достоверных сведений');
+    expect(docxPlain).toContain('«Р» – растворяется');
+    const csv = buildCsvContent(base);
+    expect(csv).not.toContain('?,нет достоверных сведений');
+    expect(csv).toContain('—,в водной среде разлагается');
+
+    // With an unknown pair present (Cu(I) sulfate is unrecorded), the '?' entry is back.
+    const cu1 = getCationById('Cu1');
+    const so4 = getAnionById('SO4');
+    const withUnknown: ExportSheetInput = {
+      ...base,
+      rows: [
+        ...base.rows,
+        {
+          anion: so4!,
+          cells: [
+            {
+              cation: cu1!,
+              anion: so4!,
+              formula: buildCompoundFormula(cu1!, so4!),
+              solubility: resolveSolubility(cu1, so4),
+              bgColor: '#FFFFFF',
+              textColor: '#18181B',
+            },
+          ],
+        },
+      ],
+    };
+    expect(withUnknown.rows.flatMap((r) => r.cells).some((c) => c.solubility.status === 'U')).toBe(true);
+    const docxWithUnknown = new TextDecoder().decode(buildDocxBytes(withUnknown)).replace(/<[^>]+>/g, '');
+    expect(docxWithUnknown).toContain('«?» – нет достоверных сведений');
+    expect(buildCsvContent(withUnknown)).toContain('?,нет достоверных сведений');
+  });

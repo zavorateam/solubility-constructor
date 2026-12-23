@@ -12,6 +12,7 @@ import {
   FORMAL_OXIDATION_STATES,
   FIPI_ANION_IDS,
   FIPI_CATION_IDS,
+  FIPI_2027_MATRIX_PROVENANCE,
   getCationCatalog,
   gcd,
   getAnionById,
@@ -310,6 +311,29 @@ describe('Chemistry Engine — Solubility Resolution & Activity Intervals', () =
     expect(officialRows.reduce((count, [, row]) => count + row.length, 0)).toBe(500);
     expect(officialRows[0][1][0]).toBe('W');
     expect(officialRows.flatMap(([, row]) => [...row]).filter((status) => status === 'W')).toHaveLength(1);
+  });
+
+  it('exposes the FIPI 2027 matrix provenance for all 500 cells', () => {
+    expect(FIPI_2027_MATRIX_PROVENANCE.cells).toBe(500);
+    expect(FIPI_2027_MATRIX_PROVENANCE.source).toContain('2027');
+    expect(FIPI_2027_MATRIX_PROVENANCE.archiveUrl).toContain('hi_11_2027.zip');
+    expect(FIPI_2027_MATRIX_PROVENANCE.crossCheck).toContain('Alice AI');
+
+    const cells = FIPI_CATION_IDS.flatMap((cationId) =>
+      FIPI_ANION_IDS.map((anionId) => `${cationId}|${anionId}`),
+    );
+    expect(cells).toHaveLength(500);
+    for (const cationId of FIPI_CATION_IDS) {
+      for (const anionId of FIPI_ANION_IDS) {
+        const result = resolveSolubility(getCationById(cationId), getAnionById(anionId));
+        expect(result.source, `${cationId}|${anionId}`).toBe('Официальная таблица ФИПИ');
+      }
+    }
+
+    expect(resolveSolubility(getCationById('Cu2'), getAnionById('CO3')).status).toBe('R');
+    expect(resolveSolubility(getCationById('Sn2'), getAnionById('NO3')).status).toBe('P');
+    expect(resolveSolubility(getCationById('Pb2'), getAnionById('HPO4')).status).toBe('N');
+    expect(resolveSolubility(getCationById('Fe3'), getAnionById('CrO4')).status).toBe('P');
   });
 
   it('computes contiguous non-overlapping interval lanes across the electrochemical series', () => {

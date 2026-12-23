@@ -32,6 +32,8 @@ import {
   FORMAL_OXIDATION_STATES,
   FIPI_ANION_IDS,
   FIPI_CATION_IDS,
+  FIPI_PRESET_IDS,
+  type FipiPresetId,
   FONT_OPTIONS,
   getAnionById,
   getAnionDisplayTokens,
@@ -221,6 +223,7 @@ export interface SavedTablePreset {
 export type HeaderUiKey =
   | 'tablesBlock'
   | 'fipi'
+  | 'fipiLegacy'
   | 'oxidation'
   | 'saveTable'
   | 'importTable'
@@ -249,6 +252,7 @@ interface PrintPreviewPage {
 const DEFAULT_HEADER_UI_VISIBILITY: HeaderUiVisibility = {
   tablesBlock: true,
   fipi: true,
+  fipiLegacy: true,
   oxidation: true,
   saveTable: true,
   importTable: true,
@@ -262,7 +266,8 @@ const DEFAULT_HEADER_UI_VISIBILITY: HeaderUiVisibility = {
 
 const HEADER_UI_OPTIONS: readonly HeaderUiOption[] = [
   { key: 'tablesBlock', label: 'Блок «Таблицы» целиком' },
-  { key: 'fipi', label: 'Кнопка «ФИПИ (20×25)»' },
+  { key: 'fipi', label: 'Кнопка «ФИПИ (новая)»' },
+  { key: 'fipiLegacy', label: 'Кнопка «ФИПИ»' },
   { key: 'oxidation', label: 'Кнопка «Степени окисления»' },
   { key: 'saveTable', label: 'Кнопка «Сохранить»' },
   { key: 'importTable', label: 'Кнопка «Импорт»' },
@@ -319,6 +324,10 @@ function sanitizeHeaderUiVisibility(raw: unknown): HeaderUiVisibility {
         ? obj['tablesBlock']
         : DEFAULT_HEADER_UI_VISIBILITY.tablesBlock,
     fipi: typeof obj['fipi'] === 'boolean' ? obj['fipi'] : DEFAULT_HEADER_UI_VISIBILITY.fipi,
+    fipiLegacy:
+      typeof obj['fipiLegacy'] === 'boolean'
+        ? obj['fipiLegacy']
+        : DEFAULT_HEADER_UI_VISIBILITY.fipiLegacy,
     oxidation:
       typeof obj['oxidation'] === 'boolean'
         ? obj['oxidation']
@@ -459,15 +468,28 @@ const CELL_STATUS_CHOICES: readonly {
             <div class="header-tables-block" role="region" aria-label="Таблицы">
               <span class="header-tables-label">Таблицы</span>
               <div class="header-tables-scroll">
+                @if (headerVisibility().fipiLegacy) {
+                  <button
+                    type="button"
+                    class="action-btn header-table-action-btn"
+                    [class.active]="isLegacyFipiPresetActive() && !activeSavedTableId()"
+                    (click)="applyLegacyFipiPreset()"
+                    title="Предыдущая редакция таблицы ФИПИ (20×25)"
+                  >
+                    <mat-icon>grid_on</mat-icon>
+                    <span>ФИПИ</span>
+                  </button>
+                }
                 @if (headerVisibility().fipi) {
                   <button
                     type="button"
                     class="action-btn header-table-action-btn"
-                    [class.active]="isFipiPresetActive() && !activeSavedTableId()"
+                    [class.active]="isFipiPresetActive() && !isLegacyFipiPresetActive() && !activeSavedTableId()"
                     (click)="applyFipiPreset()"
+                    title="Новая таблица ФИПИ 2027 года (20×25)"
                   >
                     <mat-icon>grid_on</mat-icon>
-                    <span>ФИПИ (20×25)</span>
+                    <span>ФИПИ (новая)</span>
                   </button>
                 }
                 @if (headerVisibility().oxidation) {
@@ -1824,6 +1846,10 @@ const CELL_STATUS_CHOICES: readonly {
                 <div class="empty-actions">
                   <button type="button" class="action-btn primary" (click)="applyFipiPreset()">
                     <mat-icon>grid_on</mat-icon>
+                    <span>Загрузить таблицу ФИПИ (новая)</span>
+                  </button>
+                  <button type="button" class="action-btn" (click)="applyLegacyFipiPreset()">
+                    <mat-icon>grid_on</mat-icon>
                     <span>Загрузить таблицу ФИПИ</span>
                   </button>
                   <button type="button" class="action-btn" (click)="applyOxidationPreset()">
@@ -1979,10 +2005,12 @@ const CELL_STATUS_CHOICES: readonly {
                     <span class="legend-box status-r" [style.background-color]="legendBg('R')" [style.color]="legendInk('R')">—</span>
                     <span>не выделяется из водного раствора / не существует</span>
                   </span>
-                  <span class="legend-contrast-item legend-contrast-wide">
-                    <span class="legend-box status-u" [style.background-color]="legendBg('U')" [style.color]="legendInk('U')">?</span>
-                    <span>нет достоверных сведений о существовании соединений</span>
-                  </span>
+                  @if (hasUnknownCells()) {
+                    <span class="legend-contrast-item legend-contrast-wide">
+                      <span class="legend-box status-u" [style.background-color]="legendBg('U')" [style.color]="legendInk('U')">?</span>
+                      <span>нет достоверных сведений о существовании соединений</span>
+                    </span>
+                  }
                 </div>
               } @else {
                 <div class="legend-item">
@@ -2001,10 +2029,12 @@ const CELL_STATUS_CHOICES: readonly {
                   <span class="legend-box status-r" [style.background-color]="legendBg('R')" [style.color]="legendInk('R')">—</span>
                   <span>не выделяется из водного раствора / не существует</span>
                 </div>
-                <div class="legend-item">
-                  <span class="legend-box status-u" [style.background-color]="legendBg('U')" [style.color]="legendInk('U')">?</span>
-                  <span>нет достоверных сведений</span>
-                </div>
+                @if (hasUnknownCells()) {
+                  <div class="legend-item">
+                    <span class="legend-box status-u" [style.background-color]="legendBg('U')" [style.color]="legendInk('U')">?</span>
+                    <span>нет достоверных сведений</span>
+                  </div>
+                }
               }
             </footer>
 
@@ -2061,239 +2091,239 @@ const CELL_STATUS_CHOICES: readonly {
               </section>
             }
           </div>
+
+          <details class="reference-area print-hide" (toggle)="onReferenceAreaToggle($event)">
+            <summary class="reference-area-summary">
+              <strong>Справочные материалы</strong>
+              <span>Частицы, соединения, твёрдые фазы, тривиальные названия и окраска веществ</span>
+            </summary>
+            @if (referenceAreaOpen()) {
+            <div class="reference-area-content">
+                @if (
+                  filteredSpecialCationSpecies().length > 0 ||
+                  filteredFormalOxidationStates().length > 0 ||
+                  showPhosphoniumReference()
+                ) {
+                  <section class="cation-reference-section" aria-labelledby="cation-reference-heading">
+                    <h3 id="cation-reference-heading" class="selected-label">Справочные катионные частицы</h3>
+                    <p class="empty-filter-note">
+                      Комплексные B/Si-частицы и формальные степени окисления ниже доступны только для
+                      справки: они не являются строками матрицы и не участвуют в генерации солей.
+                      PH₄⁺ остаётся отдельным кислотно-зависимым видом каталога: для него описаны только
+                      PH₄Cl и PH₄I, твёрдые соли которых разлагаются в воде; количественная модель
+                      распределения PH₄⁺ по pH пока не установлена.
+                    </p>
+                    @for (species of filteredSpecialCationSpecies(); track species.id) {
+                      <article class="cation-reference-card">
+                        <div class="cation-reference-card-info">
+                          <strong>{{ species.displayFormula }} — {{ species.name }}</strong>
+                          <span>
+                            Центральный элемент: {{ species.centralElement }};
+                            степень окисления центрального атома: {{ species.centralAtomOxidationState }};
+                            полный заряд частицы: {{ formatChargeText(species.charge) }}
+                          </span>
+                          <span>Лиганды / координация: {{ species.ligandArchitecture }}</span>
+                          <span>Фаза: {{ species.phase }}</span>
+                          <span>Среда: {{ species.medium }}</span>
+                          <span>Условия: {{ species.conditions }}</span>
+                          <span>
+                            <strong>Ограничение:</strong>
+                            @if (species.centralElement === 'B') {
+                              только указанная архитектура [B(DMAP)₄]³⁺ с четырьмя DMAP-лигандами;
+                              это не свободный B³⁺ и не общий водный катион бора.
+                            } @else if (species.centralElement === 'Si') {
+                              только [Mes₃Si]⁺ в неводной среде; это не свободный Si⁴⁺ и не частица водной матрицы.
+                            } @else if (species.centralElement === 'O') {
+                              справочная запись гидратированного протона; не отдельная строка матрицы.
+                            } @else {
+                              специальная частица с указанной координацией; не отдельная строка матрицы.
+                            }
+                            В матрицу не добавляется.
+                          </span>
+                          <a
+                            [href]="species.sourceUrl"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            [attr.aria-label]="'Основной источник для ' + species.name + ' (открывается в новой вкладке)'"
+                          >
+                            Основной источник: {{ species.sourceUrl }} (открывается в новой вкладке)
+                          </a>
+                          @if (species.supportingSourceUrl) {
+                            <a
+                              [href]="species.supportingSourceUrl"
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              [attr.aria-label]="'Дополнительный источник для ' + species.name + ' (открывается в новой вкладке)'"
+                            >
+                              Дополнительный источник для {{ species.name }} (открывается в новой вкладке)
+                            </a>
+                          }
+                        </div>
+                      </article>
+                    }
+
+                    @for (state of filteredFormalOxidationStates(); track state.id) {
+                      <article class="cation-reference-card">
+                        <div class="cation-reference-card-info">
+                          <strong>{{ state.name }} — формальная степень окисления {{ state.oxidationState }}</strong>
+                          <span>Элемент: {{ state.symbol }}. Это справочная запись степени окисления и водной специации, а не свободный одноатомный катион.</span>
+                          <span>Водная специация: {{ state.aqueousSpeciation }}</span>
+                          <a
+                            [href]="state.sourceUrl"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            [attr.aria-label]="'Основной источник для ' + state.name + ' (открывается в новой вкладке)'"
+                          >
+                            Основной источник: {{ state.sourceUrl }} (открывается в новой вкладке)
+                          </a>
+                        </div>
+                      </article>
+                    }
+
+                    @if (showPhosphoniumReference()) {
+                      <article class="cation-reference-card">
+                        <div class="cation-reference-card-info">
+                          <strong>PH₄⁺ — {{ phosphoniumReference?.name }}</strong>
+                          <span>Центральный элемент: P; полный заряд частицы: +1; фаза: водный раствор; среда: кислые водные растворы.</span>
+                          <span>Растворённый PH₃ протонируется и образует PH₄⁺. Это условная по среде сопряжённая кислота фосфина; PH₄⁺ не следует считать всегда разлагающимся.</span>
+                          <span>PH₄⁺ — справочный вид, не обычный матричный катион.</span>
+                          <span>Отдельные твёрдые соли PH₄Cl и PH₄I разлагаются в воде с выделением PH₃. Это свойство солей при контакте с водой, а не утверждение о безусловном распаде любой частицы PH₄⁺.</span>
+                          @if (phosphoniumReference?.speciesContext?.sourceUrl; as sourceUrl) {
+                            <a
+                              [href]="sourceUrl"
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              aria-label="Источник по специации PH₄⁺ (открывается в новой вкладке)"
+                            >
+                              Основной источник: {{ sourceUrl }} (открывается в новой вкладке)
+                            </a>
+                          }
+                        </div>
+                      </article>
+                    }
+                  </section>
+                }
+
+                @if (filteredSolidCompoundSpecies().length + filteredNeutralCompoundSpecies().length + filteredSolidPhaseReferences().length > 0) {
+                  <section class="cation-reference-section" aria-labelledby="compound-reference-heading">
+                    <h3 id="compound-reference-heading" class="selected-label">Справочник соединений и твёрдых фаз</h3>
+                    <p class="empty-filter-note">
+                      Эти записи описывают самостоятельные твёрдые фазы, нейтральные молекулы и кристаллогидраты.
+                      Они доступны только для поиска и чтения и не добавляются в матрицу ионных пар.
+                    </p>
+                    @for (species of filteredSolidCompoundSpecies(); track species.id) {
+                      <article class="cation-reference-card">
+                        <div class="cation-reference-card-info">
+                          <strong>{{ species.formula }} — {{ species.name }}</strong>
+                          <span>Фаза: твёрдое вещество; класс: {{ species.classification }}</span>
+                          <span>Поведение в воде: {{ species.aqueousBehavior }}</span>
+                          <span>В матрицу ионных пар не включается.</span>
+                          <a [href]="species.sourceUrl" target="_blank" rel="noopener noreferrer"
+                            [attr.aria-label]="'Источник для ' + species.name + ' (открывается в новой вкладке)'">
+                            Источник: {{ species.sourceUrl }} (открывается в новой вкладке)
+                          </a>
+                        </div>
+                      </article>
+                    }
+                    @for (species of filteredNeutralCompoundSpecies(); track species.id) {
+                      <article class="cation-reference-card">
+                        <div class="cation-reference-card-info">
+                          <strong>{{ species.formula }} — {{ species.name }}</strong>
+                          <span>Фаза: {{ species.phase === 'gas' ? 'газ' : 'жидкость' }}; нейтральная ковалентная молекула.</span>
+                          <span>Поведение в воде: {{ species.aqueousBehavior }}</span>
+                          @if (species.aqueousProducts) {
+                            <span>Продукты взаимодействия с водой: {{ species.aqueousProducts }}</span>
+                          }
+                          <span>В матрицу ионных пар не включается.</span>
+                          <a [href]="species.sourceUrl" target="_blank" rel="noopener noreferrer"
+                            [attr.aria-label]="'Источник для ' + species.name + ' (открывается в новой вкладке)'">
+                            Источник: {{ species.sourceUrl }} (открывается в новой вкладке)
+                          </a>
+                          @if (species.supportingSourceUrl) {
+                            <a [href]="species.supportingSourceUrl" target="_blank" rel="noopener noreferrer"
+                              [attr.aria-label]="'Дополнительный источник для ' + species.name + ' (открывается в новой вкладке)'">
+                              Дополнительный источник (открывается в новой вкладке)
+                            </a>
+                          }
+                        </div>
+                      </article>
+                    }
+                    @for (phase of filteredSolidPhaseReferences(); track phase.id) {
+                      <article class="cation-reference-card">
+                        <div class="cation-reference-card-info">
+                          <strong>{{ phase.formula }} — {{ phase.name }}</strong>
+                          <span>Безводная форма: {{ phase.parentAnhydrousFormula }}; вода кристаллизации: {{ phase.waterOfCrystallization }}</span>
+                          <span>{{ phase.isAnhydrousMatrixForm ? 'Безводная форма совпадает с формулой матрицы.' : 'Отдельная гидратная фаза; не подменяет безводную формулу матрицы.' }}</span>
+                          <span>Устойчивость и условия: {{ phase.stability }}</span>
+                          <a [href]="phase.sourceUrl" target="_blank" rel="noopener noreferrer"
+                            [attr.aria-label]="'Источник для ' + phase.name + ' (открывается в новой вкладке)'">
+                            Источник: {{ phase.sourceUrl }} (открывается в новой вкладке)
+                          </a>
+                          @if (phase.supportingSourceUrl) {
+                            <a [href]="phase.supportingSourceUrl" target="_blank" rel="noopener noreferrer"
+                              [attr.aria-label]="'Дополнительный источник для ' + phase.name + ' (открывается в новой вкладке)'">
+                              Дополнительный источник (открывается в новой вкладке)
+                            </a>
+                          }
+                        </div>
+                      </article>
+                    }
+                  </section>
+                }
+                @if (filteredTrivialNameReferences().length > 0) {
+                  <section class="cation-reference-section" aria-labelledby="trivial-name-reference-heading">
+                    <h3 id="trivial-name-reference-heading" class="selected-label">Тривиальные и распространённые названия</h3>
+                    <p class="empty-filter-note">
+                      Названия приведены как поисковые соответствия к формальным парам катион/анион.
+                      Они не доказывают, что минеральное название, кристаллогидрат, раствор или техническая смесь
+                      имеют ту же формулу и фазу, что и матричная пара. Такие различия отмечены в самой записи.
+                    </p>
+                    @for (entry of filteredTrivialNameReferences(); track entry.id) {
+                      <article class="cation-reference-card">
+                        <div class="cation-reference-card-info">
+                          <strong>{{ entry.trivialName }}</strong>
+                          <span>Формула матричной пары: {{ entry.formula }}</span>
+                          <span>Ионная пара: {{ entry.cationName }} + {{ entry.anionName }}</span>
+                        </div>
+                      </article>
+                    }
+                  </section>
+                }
+                @if (filteredAppearanceReferences().length > 0) {
+                  <section class="cation-reference-section" aria-labelledby="appearance-reference-heading">
+                    <h3 id="appearance-reference-heading" class="selected-label">Окраска веществ, растворов и осадков</h3>
+                    <p class="empty-filter-note">
+                      Цвет указан для конкретной формы и среды. Цвет раствора, свежего осадка,
+                      состарившегося осадка и кристаллогидрата не переносится автоматически на безводную соль.
+                      Цветовые плашки — приблизительные экранные образцы, не результат колориметрии.
+                    </p>
+                    @for (entry of filteredAppearanceReferences(); track entry.id) {
+                      <article class="cation-reference-card appearance-reference-card">
+                        <span
+                          class="appearance-reference-swatch"
+                          [style.background-color]="entry.swatchHex"
+                          role="img"
+                          [attr.aria-label]="'Условный образец цвета: ' + entry.appearance"
+                        ></span>
+                        <div class="cation-reference-card-info">
+                          <strong>{{ entry.formula }} — {{ entry.name }}</strong>
+                          <span>{{ entry.kind === 'solid' ? 'Твёрдое вещество' : entry.kind === 'aqueous-solution' ? 'Водный раствор' : 'Осадок' }}; форма: {{ entry.form }}</span>
+                          <span>Окраска: {{ entry.appearance }}</span>
+                          <span>{{ entry.note }}</span>
+                          <a [href]="entry.sourceUrl" target="_blank" rel="noopener noreferrer"
+                            [attr.aria-label]="'Источник для ' + entry.name + ' (открывается в новой вкладке)'">
+                            Источник: {{ entry.sourceTitle }} (открывается в новой вкладке)
+                          </a>
+                        </div>
+                      </article>
+                    }
+                  </section>
+                }
+            </div>
+            }
+          </details>
         </main>
       </div>
-
-      <details class="reference-area" (toggle)="onReferenceAreaToggle($event)">
-        <summary class="reference-area-summary">
-          <strong>Справочные материалы</strong>
-          <span>Частицы, соединения, твёрдые фазы, тривиальные названия и окраска веществ</span>
-        </summary>
-        @if (referenceAreaOpen()) {
-        <div class="reference-area-content">
-            @if (
-              filteredSpecialCationSpecies().length > 0 ||
-              filteredFormalOxidationStates().length > 0 ||
-              showPhosphoniumReference()
-            ) {
-              <section class="cation-reference-section" aria-labelledby="cation-reference-heading">
-                <h3 id="cation-reference-heading" class="selected-label">Справочные катионные частицы</h3>
-                <p class="empty-filter-note">
-                  Комплексные B/Si-частицы и формальные степени окисления ниже доступны только для
-                  справки: они не являются строками матрицы и не участвуют в генерации солей.
-                  PH₄⁺ остаётся отдельным кислотно-зависимым видом каталога: для него описаны только
-                  PH₄Cl и PH₄I, твёрдые соли которых разлагаются в воде; количественная модель
-                  распределения PH₄⁺ по pH пока не установлена.
-                </p>
-                @for (species of filteredSpecialCationSpecies(); track species.id) {
-                  <article class="cation-reference-card">
-                    <div class="cation-reference-card-info">
-                      <strong>{{ species.displayFormula }} — {{ species.name }}</strong>
-                      <span>
-                        Центральный элемент: {{ species.centralElement }};
-                        степень окисления центрального атома: {{ species.centralAtomOxidationState }};
-                        полный заряд частицы: {{ formatChargeText(species.charge) }}
-                      </span>
-                      <span>Лиганды / координация: {{ species.ligandArchitecture }}</span>
-                      <span>Фаза: {{ species.phase }}</span>
-                      <span>Среда: {{ species.medium }}</span>
-                      <span>Условия: {{ species.conditions }}</span>
-                      <span>
-                        <strong>Ограничение:</strong>
-                        @if (species.centralElement === 'B') {
-                          только указанная архитектура [B(DMAP)₄]³⁺ с четырьмя DMAP-лигандами;
-                          это не свободный B³⁺ и не общий водный катион бора.
-                        } @else if (species.centralElement === 'Si') {
-                          только [Mes₃Si]⁺ в неводной среде; это не свободный Si⁴⁺ и не частица водной матрицы.
-                        } @else if (species.centralElement === 'O') {
-                          справочная запись гидратированного протона; не отдельная строка матрицы.
-                        } @else {
-                          специальная частица с указанной координацией; не отдельная строка матрицы.
-                        }
-                        В матрицу не добавляется.
-                      </span>
-                      <a
-                        [href]="species.sourceUrl"
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        [attr.aria-label]="'Основной источник для ' + species.name + ' (открывается в новой вкладке)'"
-                      >
-                        Основной источник: {{ species.sourceUrl }} (открывается в новой вкладке)
-                      </a>
-                      @if (species.supportingSourceUrl) {
-                        <a
-                          [href]="species.supportingSourceUrl"
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          [attr.aria-label]="'Дополнительный источник для ' + species.name + ' (открывается в новой вкладке)'"
-                        >
-                          Дополнительный источник для {{ species.name }} (открывается в новой вкладке)
-                        </a>
-                      }
-                    </div>
-                  </article>
-                }
-
-                @for (state of filteredFormalOxidationStates(); track state.id) {
-                  <article class="cation-reference-card">
-                    <div class="cation-reference-card-info">
-                      <strong>{{ state.name }} — формальная степень окисления {{ state.oxidationState }}</strong>
-                      <span>Элемент: {{ state.symbol }}. Это справочная запись степени окисления и водной специации, а не свободный одноатомный катион.</span>
-                      <span>Водная специация: {{ state.aqueousSpeciation }}</span>
-                      <a
-                        [href]="state.sourceUrl"
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        [attr.aria-label]="'Основной источник для ' + state.name + ' (открывается в новой вкладке)'"
-                      >
-                        Основной источник: {{ state.sourceUrl }} (открывается в новой вкладке)
-                      </a>
-                    </div>
-                  </article>
-                }
-
-                @if (showPhosphoniumReference()) {
-                  <article class="cation-reference-card">
-                    <div class="cation-reference-card-info">
-                      <strong>PH₄⁺ — {{ phosphoniumReference?.name }}</strong>
-                      <span>Центральный элемент: P; полный заряд частицы: +1; фаза: водный раствор; среда: кислые водные растворы.</span>
-                      <span>Растворённый PH₃ протонируется и образует PH₄⁺. Это условная по среде сопряжённая кислота фосфина; PH₄⁺ не следует считать всегда разлагающимся.</span>
-                      <span>PH₄⁺ — справочный вид, не обычный матричный катион.</span>
-                      <span>Отдельные твёрдые соли PH₄Cl и PH₄I разлагаются в воде с выделением PH₃. Это свойство солей при контакте с водой, а не утверждение о безусловном распаде любой частицы PH₄⁺.</span>
-                      @if (phosphoniumReference?.speciesContext?.sourceUrl; as sourceUrl) {
-                        <a
-                          [href]="sourceUrl"
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          aria-label="Источник по специации PH₄⁺ (открывается в новой вкладке)"
-                        >
-                          Основной источник: {{ sourceUrl }} (открывается в новой вкладке)
-                        </a>
-                      }
-                    </div>
-                  </article>
-                }
-              </section>
-            }
-
-            @if (filteredSolidCompoundSpecies().length + filteredNeutralCompoundSpecies().length + filteredSolidPhaseReferences().length > 0) {
-              <section class="cation-reference-section" aria-labelledby="compound-reference-heading">
-                <h3 id="compound-reference-heading" class="selected-label">Справочник соединений и твёрдых фаз</h3>
-                <p class="empty-filter-note">
-                  Эти записи описывают самостоятельные твёрдые фазы, нейтральные молекулы и кристаллогидраты.
-                  Они доступны только для поиска и чтения и не добавляются в матрицу ионных пар.
-                </p>
-                @for (species of filteredSolidCompoundSpecies(); track species.id) {
-                  <article class="cation-reference-card">
-                    <div class="cation-reference-card-info">
-                      <strong>{{ species.formula }} — {{ species.name }}</strong>
-                      <span>Фаза: твёрдое вещество; класс: {{ species.classification }}</span>
-                      <span>Поведение в воде: {{ species.aqueousBehavior }}</span>
-                      <span>В матрицу ионных пар не включается.</span>
-                      <a [href]="species.sourceUrl" target="_blank" rel="noopener noreferrer"
-                        [attr.aria-label]="'Источник для ' + species.name + ' (открывается в новой вкладке)'">
-                        Источник: {{ species.sourceUrl }} (открывается в новой вкладке)
-                      </a>
-                    </div>
-                  </article>
-                }
-                @for (species of filteredNeutralCompoundSpecies(); track species.id) {
-                  <article class="cation-reference-card">
-                    <div class="cation-reference-card-info">
-                      <strong>{{ species.formula }} — {{ species.name }}</strong>
-                      <span>Фаза: {{ species.phase === 'gas' ? 'газ' : 'жидкость' }}; нейтральная ковалентная молекула.</span>
-                      <span>Поведение в воде: {{ species.aqueousBehavior }}</span>
-                      @if (species.aqueousProducts) {
-                        <span>Продукты взаимодействия с водой: {{ species.aqueousProducts }}</span>
-                      }
-                      <span>В матрицу ионных пар не включается.</span>
-                      <a [href]="species.sourceUrl" target="_blank" rel="noopener noreferrer"
-                        [attr.aria-label]="'Источник для ' + species.name + ' (открывается в новой вкладке)'">
-                        Источник: {{ species.sourceUrl }} (открывается в новой вкладке)
-                      </a>
-                      @if (species.supportingSourceUrl) {
-                        <a [href]="species.supportingSourceUrl" target="_blank" rel="noopener noreferrer"
-                          [attr.aria-label]="'Дополнительный источник для ' + species.name + ' (открывается в новой вкладке)'">
-                          Дополнительный источник (открывается в новой вкладке)
-                        </a>
-                      }
-                    </div>
-                  </article>
-                }
-                @for (phase of filteredSolidPhaseReferences(); track phase.id) {
-                  <article class="cation-reference-card">
-                    <div class="cation-reference-card-info">
-                      <strong>{{ phase.formula }} — {{ phase.name }}</strong>
-                      <span>Безводная форма: {{ phase.parentAnhydrousFormula }}; вода кристаллизации: {{ phase.waterOfCrystallization }}</span>
-                      <span>{{ phase.isAnhydrousMatrixForm ? 'Безводная форма совпадает с формулой матрицы.' : 'Отдельная гидратная фаза; не подменяет безводную формулу матрицы.' }}</span>
-                      <span>Устойчивость и условия: {{ phase.stability }}</span>
-                      <a [href]="phase.sourceUrl" target="_blank" rel="noopener noreferrer"
-                        [attr.aria-label]="'Источник для ' + phase.name + ' (открывается в новой вкладке)'">
-                        Источник: {{ phase.sourceUrl }} (открывается в новой вкладке)
-                      </a>
-                      @if (phase.supportingSourceUrl) {
-                        <a [href]="phase.supportingSourceUrl" target="_blank" rel="noopener noreferrer"
-                          [attr.aria-label]="'Дополнительный источник для ' + phase.name + ' (открывается в новой вкладке)'">
-                          Дополнительный источник (открывается в новой вкладке)
-                        </a>
-                      }
-                    </div>
-                  </article>
-                }
-              </section>
-            }
-            @if (filteredTrivialNameReferences().length > 0) {
-              <section class="cation-reference-section" aria-labelledby="trivial-name-reference-heading">
-                <h3 id="trivial-name-reference-heading" class="selected-label">Тривиальные и распространённые названия</h3>
-                <p class="empty-filter-note">
-                  Названия приведены как поисковые соответствия к формальным парам катион/анион.
-                  Они не доказывают, что минеральное название, кристаллогидрат, раствор или техническая смесь
-                  имеют ту же формулу и фазу, что и матричная пара. Такие различия отмечены в самой записи.
-                </p>
-                @for (entry of filteredTrivialNameReferences(); track entry.id) {
-                  <article class="cation-reference-card">
-                    <div class="cation-reference-card-info">
-                      <strong>{{ entry.trivialName }}</strong>
-                      <span>Формула матричной пары: {{ entry.formula }}</span>
-                      <span>Ионная пара: {{ entry.cationName }} + {{ entry.anionName }}</span>
-                    </div>
-                  </article>
-                }
-              </section>
-            }
-            @if (filteredAppearanceReferences().length > 0) {
-              <section class="cation-reference-section" aria-labelledby="appearance-reference-heading">
-                <h3 id="appearance-reference-heading" class="selected-label">Окраска веществ, растворов и осадков</h3>
-                <p class="empty-filter-note">
-                  Цвет указан для конкретной формы и среды. Цвет раствора, свежего осадка,
-                  состарившегося осадка и кристаллогидрата не переносится автоматически на безводную соль.
-                  Цветовые плашки — приблизительные экранные образцы, не результат колориметрии.
-                </p>
-                @for (entry of filteredAppearanceReferences(); track entry.id) {
-                  <article class="cation-reference-card appearance-reference-card">
-                    <span
-                      class="appearance-reference-swatch"
-                      [style.background-color]="entry.swatchHex"
-                      role="img"
-                      [attr.aria-label]="'Условный образец цвета: ' + entry.appearance"
-                    ></span>
-                    <div class="cation-reference-card-info">
-                      <strong>{{ entry.formula }} — {{ entry.name }}</strong>
-                      <span>{{ entry.kind === 'solid' ? 'Твёрдое вещество' : entry.kind === 'aqueous-solution' ? 'Водный раствор' : 'Осадок' }}; форма: {{ entry.form }}</span>
-                      <span>Окраска: {{ entry.appearance }}</span>
-                      <span>{{ entry.note }}</span>
-                      <a [href]="entry.sourceUrl" target="_blank" rel="noopener noreferrer"
-                        [attr.aria-label]="'Источник для ' + entry.name + ' (открывается в новой вкладке)'">
-                        Источник: {{ entry.sourceTitle }} (открывается в новой вкладке)
-                      </a>
-                    </div>
-                  </article>
-                }
-              </section>
-            }
-        </div>
-        }
-      </details>
 
       <!-- Custom Cation Modal -->
       @if (activeModal() === 'custom-cation') {
@@ -3046,6 +3076,8 @@ export class App {
   readonly cationSearch = signal('');
   readonly anionSearch = signal('');
   readonly referenceAreaOpen = signal(false);
+  /** Which FIPI table preset was explicitly chosen ("ФИПИ (новая)" is the default). */
+  readonly activeFipiPreset = signal<FipiPresetId>(FIPI_PRESET_IDS.new);
   readonly selectedCationPickerId = signal('Rb1');
   readonly selectedAnionPickerId = signal('CN1');
   readonly selectedAvailableMetalId = signal('');
@@ -3496,13 +3528,14 @@ export class App {
     const themeObj = this.currentTheme();
     const thresholdBounds = this.thresholds();
     const overrides = this.cellOverrides();
+    const legacyFipi = this.isLegacyFipiPresetActive();
 
     return anions.map((anion) => {
       const cells: MatrixCellView[] = cations.map((cation) => {
         const key = `${cation.id}|${anion.id}`;
         const override = overrides[key] ?? null;
         const formula = buildCompoundFormula(cation, anion);
-        const solubility = resolveSolubility(cation, anion, thresholdBounds, override);
+        const solubility = resolveSolubility(cation, anion, thresholdBounds, override, { legacyFipi });
 
         const hasCustomColor = (useSolubilityColors || usePrecipColors) && Boolean(override?.color);
         const isPrecipColored =
@@ -3548,6 +3581,11 @@ export class App {
     });
   });
 
+  /** True when at least one cell in the current table has the unknown ('U') status. */
+  readonly hasUnknownCells = computed(() =>
+    this.matrixRows().some((row) => row.cells.some((cell) => cell.solubility.status === 'U')),
+  );
+
   readonly inspectedCell = computed<MatrixCellView | null>(() => {
     const target = this.inspectedKey();
     if (!target) {
@@ -3591,6 +3629,20 @@ export class App {
       m.every((id, i) => id === FIPI_CATION_IDS[i]) &&
       a.every((id, i) => id === FIPI_ANION_IDS[i])
     );
+  });
+
+  /**
+   * Whether the legacy FIPI preset is the active one. Both FIPI tables share the
+   * same 20x25 ion set, so the selected preset id disambiguates which printed
+   * matrix (legacy vs 2027 "новая") supplies the cell statuses.
+   */
+  readonly isLegacyFipiPresetActive = computed(() => {
+    const sameIons =
+      this.selectedCationIds().length === FIPI_CATION_IDS.length &&
+      this.selectedAnionIds().length === FIPI_ANION_IDS.length &&
+      this.selectedCationIds().every((id, i) => id === FIPI_CATION_IDS[i]) &&
+      this.selectedAnionIds().every((id, i) => id === FIPI_ANION_IDS[i]);
+    return sameIons && this.activeFipiPreset() === FIPI_PRESET_IDS.legacy;
   });
 
   readonly isOxidationPresetActive = computed(() => {
@@ -3731,6 +3783,7 @@ export class App {
     this.customAnions.set([...safe.customAnions]);
     this.selectedCationIds.set([...safe.metals]);
     this.selectedAnionIds.set([...safe.anions]);
+    this.activeFipiPreset.set(FIPI_PRESET_IDS.new);
     this.theme.set(safe.theme);
     this.fontId.set(safe.font);
     this.tableFontSize.set(safe.tableFontSize);
@@ -3946,8 +3999,19 @@ export class App {
     this.inspectedKey.set(null);
   }
 
+  /** Applies the current ("ФИПИ (новая)", 2027) table preset. */
   applyFipiPreset(): void {
     this.activeSavedTableId.set(null);
+    this.activeFipiPreset.set(FIPI_PRESET_IDS.new);
+    this.selectedCationIds.set([...FIPI_CATION_IDS]);
+    this.selectedAnionIds.set([...FIPI_ANION_IDS]);
+    this.inspectedKey.set(null);
+  }
+
+  /** Applies the legacy ("ФИПИ") table preset — the edition printed before 2027. */
+  applyLegacyFipiPreset(): void {
+    this.activeSavedTableId.set(null);
+    this.activeFipiPreset.set(FIPI_PRESET_IDS.legacy);
     this.selectedCationIds.set([...FIPI_CATION_IDS]);
     this.selectedAnionIds.set([...FIPI_ANION_IDS]);
     this.inspectedKey.set(null);
@@ -4718,6 +4782,7 @@ export class App {
   confirmResetAll(): void {
     this.applyConfig(createDefaultConfig());
     this.activeSavedTableId.set(null);
+    this.activeFipiPreset.set(FIPI_PRESET_IDS.new);
     if (this.isBrowser && window.location.hash.includes('s=')) {
       try {
         window.history.replaceState(null, '', window.location.pathname + window.location.search);

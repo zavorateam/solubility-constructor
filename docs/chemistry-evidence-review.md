@@ -446,3 +446,33 @@ The official FIPI methodological answer above directly supports the blue colour 
 4. Фоксфорд, *Строение и свойства соединений меди и серебра*: https://foxford.ru/wiki/himiya/stroenie-i-svoystva-soedineniy-medi-i-serebra. Supports blue `Cu(OH)₂`, blue pentahydrate, pale-blue fresh basic copper carbonate becoming green, and distinction between anhydrous Cu(II) salts and hydrates/solutions.
 5. WHO / IARC, *Cobalt and Cobalt Compounds*, Environmental Health Criteria 69: https://www.ncbi.nlm.nih.gov/books/NBK506968/. Supports condition-dependent blue/pink `Co(OH)₂` forms.
 6. Supplemental color reference: https://www.vpr-ege.ru/z7/ctr.pdf. Not an official FIPI specification or demonstration table; its own cover/note labels it a study supplement and disclaims official-demo status of the colour marking.
+
+## 17. Independent Alice AI cross-check of the FIPI 2027 matrix (2026-12-23)
+
+The official FIPI 2027 page-3 table image (`demo2027.pdf`, page 3, rendered to PNG) was uploaded as a file attachment to Alice AI and transcribed back into a 25 × 20 text matrix. The transcription was compared cell-for-cell with the PDF-derived matrix used in `FIPI_MATRIX_ROWS`:
+
+- 499 of 499 text-transcribed cells matched the PDF-derived matrix exactly (0 differences).
+- The remaining cell (H⁺ × OH⁻) is a vector dash in the PDF and is represented in the product as the blank `W` cell; Alice returned «–» for it.
+- No `?` / `U` cells occur in the 2027 matrix; dash `–` means “не может быть выделено из водного раствора или не существует”.
+- Value distribution across the 500 cells: Р 265, «–» 115, Н 104, М 16.
+
+`FIPI_2027_MATRIX_PROVENANCE` (exported from `src/app/chemistry.ts`) records the official archive URL, the demo page reference and the Alice cross-check summary. A regression test in `src/app/chemistry.spec.ts` asserts the provenance constant and that all 500 cells still resolve with the `Официальная таблица ФИПИ` source.
+
+## 18. Two FIPI table presets: legacy «ФИПИ» and current «ФИПИ (новая)» (2026-12-23)
+
+The product now exposes two selectable FIPI 20 × 25 presets in the header «Таблицы» block:
+
+- **«ФИПИ (новая)»** — the current official FIPI 2027 matrix (`FIPI_MATRIX_ROWS`), which is the default: the initial state, the default config, a full reset and configuration restore all select this preset.
+- **«ФИПИ»** — the previous edition of the printed FIPI table, kept in `LEGACY_FIPI_MATRIX_ROWS` (exported from `src/app/chemistry.ts`) exactly as it existed in the product before the 2027 replacement (baseline commit `713c16b`). It contains the older statuses, including the 110 `U` cells that the 2027 edition later filled in.
+
+Both presets use the same 20 cation and 25 anion columns; they differ only in which printed matrix supplies the cell statuses. `resolveSolubility` accepts an optional `{ legacyFipi: true }` flag used only while the legacy preset is active, so the two matrices are resolved independently without changing the 2027 (default) path or the 500-cell golden test. When the geometry of the selected ions no longer matches the 20 × 25 set (e.g. after adding or removing an ion), the legacy flag no longer applies and cells fall back to the default resolution order.
+
+The «Справочные материалы» block is now a single bordered, rounded container under the table (summary row plus content share one border/background); its inner sections use the theme panel colour and the interface corner-rounding variable, so the reference cards no longer float outside a container. Verified in the standalone build: switching presets changes the 130 cells that differ between the two editions (e.g. Cu²⁺ × HCO₃⁻ is `U` in «ФИПИ» and `R` in «ФИПИ (новая)»).
+
+### 18.1 Legacy matrix fidelity check
+
+`LEGACY_FIPI_MATRIX_ROWS` reproduces the pre-2027 matrix cell-for-cell as it existed in commit `713c16b:src/app/chemistry.ts` (checked by extracting that file's `FIPI_MATRIX_ROWS` and comparing all 25 rows / 500 cells against the constant). Compared with `FIPI_MATRIX_ROWS`, exactly 130 of 500 cells differ: 110 `U` cells became printed statuses and 20 already-printed statuses changed. Switching between the presets in the built standalone page changes exactly those 130 cells.
+
+### 18.2 Legend and exports omit the unknown «?» mark when there are none
+
+The «?» legend entry («нет достоверных сведений») is now rendered only when the current table actually contains at least one `U` cell (`hasUnknownCells`). The default «ФИПИ (новая)» 2027 table has no `U` cells (all 500 cells are printed statuses), so both the normal and contrast legends, as well as the Word, PDF and CSV exports, contain no «?» entry while that table is active. Selecting the legacy «ФИПИ» preset (110 `U` cells) or adding custom ions with unverified pairings brings the entry back automatically, in the UI and in all export formats. Verified in the built standalone page: new table → 0 «?» cells and no «?» legend; legacy → 110 «?» cells and the legend entry present.
